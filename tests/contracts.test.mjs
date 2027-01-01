@@ -160,7 +160,7 @@ test('preferences-schema: fork defaults, validation, diffing, portable export/im
   assert.equal(defaults.cacheChipMode, 'tokens');
   assert.equal(defaults.inlineCacheHit, false);
   assert.equal(defaults.defaultRange, '7d');
-  assert.equal(defaults.autoCheckUpdates, false);
+  assert.equal(defaults.autoCheckUpdates, true);
   assert.equal(defaults.accountSwitcher, false);
   assert.equal(defaults.hostMenuPatchDesired, false);
   assert.equal(countModified(defaults), 0);

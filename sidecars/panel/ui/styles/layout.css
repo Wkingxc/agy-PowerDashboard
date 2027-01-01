@@ -501,25 +501,33 @@ details.sheet > summary::-webkit-details-marker { display: none; }
 }
 .heat-cal i:hover { outline: 1.5px solid var(--pt-focus); outline-offset: 1px; }
 
-.heat-strip-cell i[data-lvl="1"], .heat-cal i[data-lvl="1"], .heat-legend i[data-lvl="1"] { background: color-mix(in srgb, var(--pt-accent) 28%, var(--pt-cell)); }
-.heat-strip-cell i[data-lvl="2"], .heat-cal i[data-lvl="2"], .heat-legend i[data-lvl="2"] { background: color-mix(in srgb, var(--pt-accent) 52%, var(--pt-cell)); }
-.heat-strip-cell i[data-lvl="3"], .heat-cal i[data-lvl="3"], .heat-legend i[data-lvl="3"] { background: color-mix(in srgb, var(--pt-accent) 76%, var(--pt-cell)); }
-.heat-strip-cell i[data-lvl="4"], .heat-cal i[data-lvl="4"], .heat-legend i[data-lvl="4"] { background: var(--pt-accent); }
+.heat-strip-cell i[data-lvl="1"], .heat-cal i[data-lvl="1"] { background: color-mix(in srgb, var(--pt-accent) 28%, var(--pt-cell)); }
+.heat-strip-cell i[data-lvl="2"], .heat-cal i[data-lvl="2"] { background: color-mix(in srgb, var(--pt-accent) 52%, var(--pt-cell)); }
+.heat-strip-cell i[data-lvl="3"], .heat-cal i[data-lvl="3"] { background: color-mix(in srgb, var(--pt-accent) 76%, var(--pt-cell)); }
+.heat-strip-cell i[data-lvl="4"], .heat-cal i[data-lvl="4"] { background: var(--pt-accent); }
 
-.heat-legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--pt-sub);
+/* Instant floating heatmap tooltip (zero browser title delay) */
+.apd-heat-tip {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: var(--pt-sheet-elevated, var(--pt-sheet));
+  border: 1px solid var(--pt-rule);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  color: var(--pt-fg);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  display: grid;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 70ms ease;
 }
-.heat-legend i {
-  width: 10px;
-  height: 10px;
-  border-radius: 2.5px;
-  background: var(--pt-cell);
-  display: inline-block;
-}
+.apd-heat-tip.visible { opacity: 1; }
+.apd-heat-tip b { font-size: 12px; font-weight: 600; color: var(--pt-fg); }
+.apd-heat-tip small { font-size: 11px; color: var(--pt-sub); }
 
 .axis { display: flex; justify-content: space-between; align-items: center; color: var(--pt-sub); font-size: 12px; margin-top: 11px; }
 

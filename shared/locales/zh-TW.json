@@ -161,7 +161,7 @@
   "pref.autoRelaunchDebug.label": "自動帶除錯連接埠重啟",
   "pref.autoRelaunchDebug.hint": "僅在除錯連接埠無法連線且經確認時協助重啟宿主",
   "pref.autoCheckUpdates.label": "自動檢查上游更新",
-  "pref.autoCheckUpdates.hint": "預設關閉，不進行背景聯網檢查",
+  "pref.autoCheckUpdates.hint": "每 24 小時自動檢查一次更新，有新版本時在狀態列顯示紅點提示",
   "dubias.title": "模型指紋檢測 · Dubias",
   "dubias.subtitle": "基於 Ikaleio/dubias 統計學隨機整數分布，校驗任意所選模型的真實底層指紋",
   "dubias.selectModel": "選擇待測模型",

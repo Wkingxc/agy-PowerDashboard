@@ -643,6 +643,9 @@ test('e2e regression: plugin:// panelUrl, non-zero context percent from usedFrac
     assert.ok(barSrc.includes('Latest decode') && barSrc.includes('Session Token · Cache') && barSrc.includes('Five-hour quota'), 'hover cards must match original upper-half layouts');
     assert.ok(barSrc.includes('GEMINI ONLY') && !barSrc.includes('quota-siblings'), 'quota hover card must show Gemini only without Claude siblings');
     assert.ok(barSrc.includes('syncTurnFooters') && barSrc.includes('cascade-system-message-toolbar') && barCss.includes('.turn-popover'), 'inline-bar must render per-turn reply footer and detail popover');
+    assert.ok(barSrc.includes('quota-update-btn') && barSrc.includes('acknowledgeUpdate') && barCss.includes('data-update-dot'), 'quota card must include update button with dismiss-on-focus red dot');
+    const ovSrc = await readFile(join(REPO_ROOT, 'sidecars', 'panel', 'ui', 'views', 'overview-view.js'), 'utf8');
+    assert.ok(!ovSrc.includes('heat-legend') && ovSrc.includes('data-heat-tip'), 'heatmap must omit Less/More legend and use instant custom tooltip');
     assert.ok(bundle.includes('window.__apdInlineBar.dispose'), 'CDP bundle must hot-swap dispose stale instances on sidecar reload');
   } finally {
     await rm(tmp, { recursive: true, force: true });

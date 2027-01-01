@@ -408,11 +408,24 @@
       '<div class="actions"><button type="button" class="pill" data-portable-import>' + esc(APD.i18n.t('portable.importJson')) + '</button></div>' +
       '</div></div></section>';
 
-    // About
-    html += '<section class="pref-section"><div class="section-label">' + (isEn ? 'About' : '关于') + '</div>' +
-      '<div class="sheet"><div class="option"><div><b>AGY PowerDashboard</b>' +
-      '<small>v' + esc(integ.version || '1.0.0') + ' · ' + esc(integ.pluginId || 'agy-powerdashboard') + ' · ' + (isEn ? 'Loopback-only sidecar, zero third-party deps' : '仅监听本机回环 · 零第三方运行时依赖') + '</small></div>' +
-      '<span class="tag neutral">schema v2</span></div></div></section>';
+    // About & Update Check
+    const upd = integ.update || {};
+    const hasUpd = Boolean(upd.hasUpdate && upd.latestVersion);
+    const updStatusText = hasUpd
+      ? (isEn ? 'New version v' + upd.latestVersion + ' available' : '发现新版本 v' + upd.latestVersion)
+      : upd.checkedAt
+        ? (isEn ? 'Up to date · Last checked ' : '已是最新版本 · 上次检查 ') + APD.i18n.fmtShortDate(upd.checkedAt)
+        : (isEn ? 'Auto-checks once every 24 hours' : '每 24 小时自动检查一次更新');
+
+    html += '<section class="pref-section"><div class="section-label">' + (isEn ? 'About & Updates' : '关于与更新') + '</div>' +
+      '<div class="sheet"><div class="option"><div><b>AGY PowerDashboard · v' + esc(integ.version || '1.0.0') + '</b>' +
+      '<small>' + esc(updStatusText) + '</small></div>' +
+      '<div class="actions">' +
+      (hasUpd && upd.releaseUrl
+        ? '<button type="button" class="primary" data-open-release="' + esc(upd.releaseUrl) + '" data-release-ver="' + esc(upd.latestVersion) + '">' + (isEn ? 'Open v' + esc(upd.latestVersion) : '查看 v' + esc(upd.latestVersion)) + '</button>'
+        : '') +
+      '<button type="button" class="pill" data-check-updates>' + (isEn ? 'Check Updates' : '检查更新') + '</button>' +
+      '</div></div></div></section>';
 
     return html;
   }

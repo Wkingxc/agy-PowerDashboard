@@ -35,6 +35,7 @@ import { AccountsService } from './services/accounts-service.mjs';
 import { DebugRelaunchService } from './services/debug-relaunch-service.mjs';
 import { MigrateService } from './services/migrate-service.mjs';
 import { NativeI18nService } from './services/native-i18n-service.mjs';
+import { UpdateService } from './services/update-service.mjs';
 import { MAX_WALLPAPER_BYTES, WallpaperService } from './services/wallpaper-service.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -243,6 +244,7 @@ export async function createPanelServer({
   wallpaperService = null,
   migrateService = null,
   debugRelaunchService = null,
+  updateService = null,
   cdpBridge = null,
   legacyOptions = {},
 } = {}) {
@@ -259,6 +261,7 @@ export async function createPanelServer({
     wallpaperService: wpService,
   });
   const relaunchService = debugRelaunchService || new DebugRelaunchService({ paths });
+  const updService = updateService || new UpdateService({ stateDir: paths.stateDir, preferencesStore: prefsStore });
 
   const aggregator = new TelemetryAggregator({
     lsClient: ls,
@@ -371,8 +374,11 @@ export async function createPanelServer({
         if (method !== 'GET') return sendJson(res, 405, buildApiError('METHOD_NOT_ALLOWED', 'GET required', { status: 405 }));
         const forceQuota = url.searchParams.get('force') === '1';
         const conversationId = url.searchParams.get('conversationId') || null;
-        const payload = await aggregator.getMetrics({ conversationId, forceQuota });
-        return sendJson(res, 200, payload);
+        const [payload, updateInfo] = await Promise.all([
+          aggregator.getMetrics({ conversationId, forceQuota }),
+          updService.getStatus().catch(() => null),
+        ]);
+        return sendJson(res, 200, updateInfo ? { ...payload, update: updateInfo } : payload);
       }
 
       if (pathname === API_ROUTES.OVERVIEW) {
@@ -586,13 +592,15 @@ export async function createPanelServer({
       if (pathname === API_ROUTES.INTEGRATION) {
         const prefs = await prefsStore.get().catch(() => ({}));
         if (method === 'GET') {
+          const updateInfo = await updService.getStatus().catch(() => null);
           return sendJson(res, 200, buildIntegrationPayload({
             pluginId: PLUGIN_ID,
             version: PLUGIN_VERSION,
             sidecarPort: boundPort,
             hostConnected: Boolean(cdpBridge?.connected),
             languageServerFound: Boolean(ls.server),
-            autoCheckUpdates: prefs.autoCheckUpdates === true,
+            autoCheckUpdates: prefs.autoCheckUpdates !== false,
+            update: updateInfo,
           }));
         }
         if (method === 'POST') {
@@ -603,13 +611,22 @@ export async function createPanelServer({
           if (body.action === 'discoverLs') {
             await ls.discover(true).catch(() => {});
           }
+          let updateInfo = null;
+          if (body.action === 'checkUpdates') {
+            updateInfo = await updService.check({ force: true }).catch(() => null);
+          } else if (body.action === 'acknowledgeUpdate') {
+            updateInfo = await updService.acknowledge(body.version || null).catch(() => null);
+          } else {
+            updateInfo = await updService.getStatus().catch(() => null);
+          }
           return sendJson(res, 200, buildIntegrationPayload({
             pluginId: PLUGIN_ID,
             version: PLUGIN_VERSION,
             sidecarPort: boundPort,
             hostConnected: Boolean(cdpBridge?.connected),
             languageServerFound: Boolean(ls.server),
-            autoCheckUpdates: prefs.autoCheckUpdates === true,
+            autoCheckUpdates: prefs.autoCheckUpdates !== false,
+            update: updateInfo,
           }));
         }
         return sendJson(res, 405, buildApiError('METHOD_NOT_ALLOWED', 'Unsupported method', { status: 405 }));
@@ -637,6 +654,7 @@ export async function createPanelServer({
       wallpaperService: wpService,
       migrateService: migService,
       debugRelaunchService: relaunchService,
+      updateService: updService,
     },
     listen(port = 0) {
       return new Promise((resolveListen, rejectListen) => {
@@ -652,6 +670,7 @@ export async function createPanelServer({
     async close() {
       await Promise.allSettled([
         Promise.resolve(dubias?.dispose?.()),
+        Promise.resolve(updService?.dispose?.()),
         Promise.resolve(cdpBridge?.stop?.()),
       ]);
       await new Promise((resolveClose) => server.close(() => resolveClose()));

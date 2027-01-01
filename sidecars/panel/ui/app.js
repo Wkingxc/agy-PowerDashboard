@@ -267,7 +267,7 @@
 
     // Click delegation
     content.addEventListener('click', async function (e) {
-      const el = e.target.closest('[data-ov-heat],[data-sess-pick],[data-ctx-mode],[data-audit-tab],[data-req-row],[data-req-close],[data-req-page],[data-quota-as],[data-quota-time],[data-quota-refresh],[data-settings-group],[data-settings-modified],[data-clear-settings],[data-reset-group-ask],[data-reset-group-cancel],[data-reset-group-confirm],[data-pref-reset],[data-pref-chip],[data-chip-move],[data-wp-clear],[data-dubias-action],[data-dubias-pick],[data-dubias-manual-gen],[data-dubias-manual-score],[data-copy-text],[data-account-switch],[data-debug-relaunch],[data-run-migrate],[data-portable-copy],[data-portable-import]');
+      const el = e.target.closest('[data-ov-heat],[data-sess-pick],[data-ctx-mode],[data-audit-tab],[data-req-row],[data-req-close],[data-req-page],[data-quota-as],[data-quota-time],[data-quota-refresh],[data-settings-group],[data-settings-modified],[data-clear-settings],[data-reset-group-ask],[data-reset-group-cancel],[data-reset-group-confirm],[data-pref-reset],[data-pref-chip],[data-chip-move],[data-wp-clear],[data-dubias-action],[data-dubias-pick],[data-dubias-manual-gen],[data-dubias-manual-score],[data-copy-text],[data-account-switch],[data-debug-relaunch],[data-run-migrate],[data-portable-copy],[data-portable-import],[data-check-updates],[data-open-release]');
       if (!el) return;
       const st = APD.state.get();
 
@@ -425,6 +425,30 @@
           const payload = res.export || res.portable || res;
           await copyToClipboard(JSON.stringify(payload, null, 2));
         } catch (err) { APD.state.showToast(err.message); }
+      } else if (el.hasAttribute('data-check-updates')) {
+        try {
+          const res = await APD.api.postIntegration({ action: 'checkUpdates' });
+          APD.state.set({ integration: res });
+          const upd = res && res.update;
+          if (upd && upd.hasUpdate) {
+            const ack = await APD.api.postIntegration({ action: 'acknowledgeUpdate', version: upd.latestVersion }).catch(function () { return null; });
+            if (ack) APD.state.set({ integration: ack });
+            APD.state.showToast(APD.i18n.getLang() === 'en' ? 'Update available: v' + upd.latestVersion : '发现新版本：v' + upd.latestVersion);
+          } else if (upd && upd.error) {
+            APD.state.showToast(APD.i18n.getLang() === 'en' ? 'Update check failed' : '检查更新失败：' + upd.error);
+          } else {
+            APD.state.showToast(APD.i18n.getLang() === 'en' ? 'Already up to date' : '当前已是最新版本');
+          }
+        } catch (err) { APD.state.showToast(err.message); }
+      } else if (el.hasAttribute('data-open-release')) {
+        const url = el.getAttribute('data-open-release');
+        const ver = el.getAttribute('data-release-ver') || null;
+        APD.api.postIntegration({ action: 'acknowledgeUpdate', version: ver }).then(function (ack) {
+          if (ack) APD.state.set({ integration: ack });
+        }).catch(function () {});
+        if (url) {
+          try { window.open(url, '_blank', 'noopener,noreferrer'); } catch (_) {}
+        }
       } else if (el.hasAttribute('data-portable-import')) {
         const ta = document.getElementById('apd-portable-input');
         if (!ta || !ta.value.trim()) return;
@@ -550,6 +574,56 @@
         st.dubiasManual.label = target.value;
       }
     });
+
+    // Instant 0ms custom tooltip for heatmap cells + dismiss-on-focus for update button
+    const heatTip = document.getElementById('apd-heat-tip');
+    let heatTipAnchor = null;
+    function hideHeatTip() {
+      heatTipAnchor = null;
+      if (heatTip) {
+        heatTip.classList.remove('visible');
+        heatTip.hidden = true;
+      }
+    }
+    function showHeatTip(target) {
+      if (!heatTip || !target) return;
+      const title = target.getAttribute('data-heat-tip') || '';
+      const sub = target.getAttribute('data-heat-sub') || '';
+      if (!title && !sub) return;
+      heatTipAnchor = target;
+      heatTip.innerHTML = '<b>' + APD.icons.esc(sub || title) + '</b>' + (sub && title ? '<small>' + APD.icons.esc(title) + '</small>' : '');
+      heatTip.hidden = false;
+      const rect = target.getBoundingClientRect();
+      const tipRect = heatTip.getBoundingClientRect();
+      const vw = window.innerWidth || 960;
+      const left = Math.max(8, Math.min(vw - tipRect.width - 8, rect.left + rect.width / 2 - tipRect.width / 2));
+      const top = rect.top >= tipRect.height + 10 ? rect.top - tipRect.height - 8 : rect.bottom + 8;
+      heatTip.style.left = Math.round(left) + 'px';
+      heatTip.style.top = Math.round(top) + 'px';
+      heatTip.classList.add('visible');
+    }
+
+    content.addEventListener('pointerover', function (e) {
+      const cell = e.target.closest('[data-heat-tip]');
+      if (cell) {
+        if (cell !== heatTipAnchor) showHeatTip(cell);
+        return;
+      }
+      if (heatTipAnchor) hideHeatTip();
+
+      const updBtn = e.target.closest('[data-check-updates],[data-open-release]');
+      if (updBtn) {
+        const curUpd = APD.state.get().integration && APD.state.get().integration.update;
+        if (curUpd && curUpd.showBadge) {
+          APD.api.postIntegration({ action: 'acknowledgeUpdate', version: curUpd.latestVersion }).then(function (ack) {
+            if (ack) APD.state.set({ integration: ack });
+          }).catch(function () {});
+        }
+      }
+    });
+    content.addEventListener('pointerleave', hideHeatTip);
+    const scroller = document.getElementById('apd-scroll');
+    if (scroller) scroller.addEventListener('scroll', hideHeatTip, { passive: true });
 
     // Drag-and-drop chip reordering inside Settings -> Bar
     content.addEventListener('dragstart', function (e) {

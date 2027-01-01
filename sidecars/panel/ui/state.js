@@ -45,7 +45,7 @@
     overviewQuotaStrip: true,
     accountSwitcher: false,
     autoRelaunchDebug: false,
-    autoCheckUpdates: false,
+    autoCheckUpdates: true,
   };
 
   function deepEqual(a, b) {

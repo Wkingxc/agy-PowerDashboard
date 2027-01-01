@@ -197,7 +197,7 @@ export const PREFERENCE_DEFS = Object.freeze({
 
   // 5) system (系统与维护)
   autoRelaunchDebug: { group: 'system', section: 'debug', default: false, portable: false, validate: (v) => assertBoolean(v, 'autoRelaunchDebug') },
-  autoCheckUpdates: { group: 'system', section: 'updates', default: false, portable: true, validate: (v) => assertBoolean(v, 'autoCheckUpdates') },
+  autoCheckUpdates: { group: 'system', section: 'updates', default: true, portable: true, validate: (v) => assertBoolean(v, 'autoCheckUpdates') },
 });
 
 export const PREFERENCE_KEYS = Object.freeze(Object.keys(PREFERENCE_DEFS));

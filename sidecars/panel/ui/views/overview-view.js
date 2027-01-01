@@ -146,9 +146,12 @@
     const maxVal = Math.max.apply(null, raw.map(valOf).concat([0]));
     const activeCount = raw.filter(function (x) { return valOf(x) > 0; }).length;
     const peakText = maxVal > 0 ? (isEn ? 'Peak ' : '峰值 ') + fmtVal(maxVal) : (isEn ? 'No activity' : '暂无活跃');
-    const legendHtml = '<span class="heat-legend">' + (isEn ? 'Less' : '少') +
-      '<i data-lvl="0"></i><i data-lvl="1"></i><i data-lvl="2"></i><i data-lvl="3"></i><i data-lvl="4"></i>' +
-      (isEn ? 'More' : '多') + '</span>';
+    const tipSubOf = function (c) {
+      const tok = Number(c && c.tokens || 0);
+      const req = Number(c && c.requests || 0);
+      if (tok <= 0 && req <= 0) return isEn ? 'No activity' : '暂无用量';
+      return APD.i18n.fmtTokens(tok) + ' tok · ' + req.toLocaleString() + (isEn ? ' reqs' : ' 次请求');
+    };
 
     let subtitle = '';
     let bodyHtml = '';
@@ -162,10 +165,9 @@
       const cellsHtml = raw.map(function (c, idx) {
         const v = valOf(c);
         const lvl = lvlOf(v, maxVal);
-        const tip = (c.date || c.label || '') + ' · ' + fmtVal(v);
         const showTick = idx === 0 || idx === raw.length - 1 || (c.label && c.label.endsWith('00') && Number(c.label.slice(0, 2)) % 4 === 0);
         const tickLbl = idx === raw.length - 1 ? (isEn ? 'Now' : '现在') : (showTick ? c.label.slice(0, 2) : '');
-        return '<div class="heat-strip-cell" title="' + esc(tip) + '">' +
+        return '<div class="heat-strip-cell" data-heat-tip="' + esc(c.date || c.label || '') + '" data-heat-sub="' + esc(tipSubOf(c)) + '">' +
           '<i data-lvl="' + lvl + '"></i>' +
           '<span>' + esc(tickLbl) + '</span>' +
           '</div>';
@@ -182,9 +184,9 @@
         const v = valOf(c);
         const lvl = lvlOf(v, maxVal);
         const pct = maxVal > 0 && v > 0 ? Math.max(8, Math.round((v / maxVal) * 100)) : 0;
-        const wd = idx === raw.length - 1 ? (isEn ? 'Today' : '今天') : (wdNames[Number(c.dow) || 0] || '');
-        const tip = (c.date || '') + ' (' + (wdNames[Number(c.dow) || 0] || '') + ') · ' + fmtVal(v);
-        return '<div class="heat-day-tile" data-lvl="' + lvl + '" title="' + esc(tip) + '">' +
+        const wdFull = wdNames[Number(c.dow) || 0] || '';
+        const wd = idx === raw.length - 1 ? (isEn ? 'Today' : '今天') : wdFull;
+        return '<div class="heat-day-tile" data-lvl="' + lvl + '" data-heat-tip="' + esc((c.date || '') + ' · ' + wdFull) + '" data-heat-sub="' + esc(tipSubOf(c)) + '">' +
           '<div class="heat-day-top"><span>' + esc(wd) + '</span><small>' + esc(c.label || '') + '</small></div>' +
           '<strong class="heat-day-num">' + esc(fmtShortVal(v)) + '</strong>' +
           '<div class="heat-day-meter"><i style="width:' + pct + '%"></i></div>' +
@@ -200,10 +202,9 @@
       const cellsHtml = raw.map(function (c, idx) {
         const v = valOf(c);
         const lvl = lvlOf(v, maxVal);
-        const tip = (c.date || c.label || '') + ' · ' + fmtVal(v);
         const showTick = idx === 0 || idx === raw.length - 1 || idx % 5 === 0;
         const tickLbl = idx === raw.length - 1 ? (isEn ? 'Today' : '今天') : (showTick ? (c.label || '').replace('-', '/') : '');
-        return '<div class="heat-strip-cell" title="' + esc(tip) + '">' +
+        return '<div class="heat-strip-cell" data-heat-tip="' + esc(c.date || c.label || '') + '" data-heat-sub="' + esc(tipSubOf(c)) + '">' +
           '<i data-lvl="' + lvl + '"></i>' +
           '<span>' + esc(tickLbl) + '</span>' +
           '</div>';
@@ -236,8 +237,7 @@
       const cellsHtml = raw.map(function (c) {
         const v = valOf(c);
         const lvl = lvlOf(v, maxVal);
-        const tip = (c.date || c.label || '') + ' · ' + fmtVal(v);
-        return '<i data-lvl="' + lvl + '" title="' + esc(tip) + '"></i>';
+        return '<i data-lvl="' + lvl + '" data-heat-tip="' + esc(c.date || c.label || '') + '" data-heat-sub="' + esc(tipSubOf(c)) + '"></i>';
       }).join('');
       const wdCol = isEn
         ? '<span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span>Sun</span>'
@@ -263,7 +263,6 @@
       bodyHtml +
       '<div class="axis">' +
       '<span>' + esc(leftAxis) + '</span>' +
-      legendHtml +
       '<span>' + esc(rightAxis) + '</span>' +
       '</div>' +
       '</section>';

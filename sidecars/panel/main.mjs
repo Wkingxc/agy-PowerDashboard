@@ -56,6 +56,7 @@ export async function startSidecar({ env = process.env } = {}) {
   });
 
   const { host, port } = await panel.listen(desiredPort);
+  panel.services.updateService?.startBackgroundSchedule?.();
   const leaseId = randomUUID();
   const leaseFile = await writeOwnerLease(paths.dataDir, {
     pluginId: PLUGIN_ID,

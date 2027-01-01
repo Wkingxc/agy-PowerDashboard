@@ -17,6 +17,7 @@ import { createPanelServer } from '../sidecars/panel/server.mjs';
 import { httpLogPorts, parseQuotaSummary } from '../sidecars/panel/telemetry/ls-client.mjs';
 import { LedgerReader } from '../sidecars/panel/telemetry/ledger-reader.mjs';
 import { TelemetryAggregator } from '../sidecars/panel/telemetry/aggregator.mjs';
+import { UpdateService, UPDATE_CHECK_INTERVAL_MS, compareSemver } from '../sidecars/panel/services/update-service.mjs';
 
 const execFileAsync = promisify(execFile);
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -414,6 +415,92 @@ test('/api/migrate + telemetry aggregator: migrates synthetic antigravity-pulse 
     assert.equal(sess.status, 200);
     assert.equal(sess.json.total, 1);
     assert.equal(sess.json.sessions[0].id, convId.toLowerCase());
+  } finally {
+    await panel.close();
+    await rm(tmp.root, { recursive: true, force: true });
+  }
+});
+
+test('UpdateService: 24h interval, red-dot badge push, and permanent dismiss on focus/acknowledge', async () => {
+  assert.equal(UPDATE_CHECK_INTERVAL_MS, 24 * 60 * 60 * 1000);
+  assert.equal(compareSemver('1.1.0', '1.0.0'), 1);
+  assert.equal(compareSemver('1.0.0', '1.0.0'), 0);
+  assert.equal(compareSemver('0.9.9', '1.0.0'), -1);
+
+  const tmp = await createTempEnv();
+  let clock = Date.parse('2027-01-01T10:00:00Z');
+  let fetchCount = 0;
+  let remoteTag = 'v1.2.0';
+  const mockFetch = async () => {
+    fetchCount++;
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { tag_name: remoteTag, html_url: `https://github.com/Wkingxc/agy-PowerDashboard/releases/tag/${remoteTag}`, name: remoteTag };
+      },
+    };
+  };
+
+  const upd = new UpdateService({
+    stateDir: tmp.paths.stateDir,
+    currentVersion: '1.0.0',
+    fetchImpl: mockFetch,
+    now: () => clock,
+  });
+
+  const panel = await createPanelServer({
+    paths: tmp.paths,
+    legacyOptions: tmp.legacyOptions,
+    lsClient: createMockLsClient(),
+    updateService: upd,
+  });
+  const { port } = await panel.listen(0);
+  try {
+    // 1. First automatic check finds v1.2.0 -> hasUpdate=true, showBadge=true
+    const st1 = await upd.check({ force: false });
+    assert.equal(fetchCount, 1);
+    assert.equal(st1.hasUpdate, true);
+    assert.equal(st1.showBadge, true);
+    assert.equal(st1.latestVersion, '1.2.0');
+
+    // 2. Second non-forced check within 24h is skipped
+    clock += 12 * 3600 * 1000;
+    await upd.check({ force: false });
+    assert.equal(fetchCount, 1, 'must throttle automatic checks to 1 per day');
+
+    // 3. /api/metrics exposes update.showBadge=true for the status bar red dot
+    const met1 = await httpCall(port, { path: API_ROUTES.METRICS });
+    assert.equal(met1.json.update.showBadge, true);
+
+    // 4. User focuses update control -> acknowledgeUpdate clears red dot permanently for v1.2.0
+    const ackRes = await httpCall(port, {
+      method: 'POST',
+      path: API_ROUTES.INTEGRATION,
+      body: { action: 'acknowledgeUpdate', version: '1.2.0' },
+    });
+    assert.equal(ackRes.status, 200);
+    assert.equal(ackRes.json.update.hasUpdate, true);
+    assert.equal(ackRes.json.update.showBadge, false, 'red dot must disappear after user focuses update');
+
+    // 5. Even after reload from disk, red dot stays dismissed for v1.2.0
+    const updReloaded = new UpdateService({
+      stateDir: tmp.paths.stateDir,
+      currentVersion: '1.0.0',
+      fetchImpl: mockFetch,
+      now: () => clock,
+    });
+    const stReloaded = await updReloaded.getStatus();
+    assert.equal(stReloaded.hasUpdate, true);
+    assert.equal(stReloaded.showBadge, false);
+
+    // 6. After 24h when a newer v1.3.0 releases, red dot reappears
+    clock += 24 * 3600 * 1000 + 1000;
+    remoteTag = 'v1.3.0';
+    const stNew = await upd.check({ force: false });
+    assert.equal(fetchCount, 2);
+    assert.equal(stNew.latestVersion, '1.3.0');
+    assert.equal(stNew.showBadge, true);
   } finally {
     await panel.close();
     await rm(tmp.root, { recursive: true, force: true });

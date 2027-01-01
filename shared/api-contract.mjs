@@ -70,6 +70,7 @@ export function buildMetricsPayload({
   cache = { readTokens: 0, writeTokens: 0, hitRate: null },
   quota = { weeklyPercent: null, sessionPercent: null, resetAt: null, forecast: null },
   liveSessions = [],
+  update = null,
 } = {}) {
   return {
     ok: true,
@@ -81,6 +82,7 @@ export function buildMetricsPayload({
     cache,
     quota,
     liveSessions: Array.isArray(liveSessions) ? liveSessions : [],
+    ...(update ? { update } : {}),
   };
 }
 
@@ -310,7 +312,8 @@ export function buildIntegrationPayload({
   sidecarPort = null,
   hostConnected = false,
   languageServerFound = false,
-  autoCheckUpdates = false,
+  autoCheckUpdates = true,
+  update = null,
 } = {}) {
   return {
     ok: true,
@@ -320,6 +323,7 @@ export function buildIntegrationPayload({
     hostConnected: Boolean(hostConnected),
     languageServerFound: Boolean(languageServerFound),
     autoCheckUpdates: Boolean(autoCheckUpdates),
+    ...(update ? { update } : {}),
   };
 }
 

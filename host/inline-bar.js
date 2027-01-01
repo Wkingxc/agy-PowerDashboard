@@ -532,6 +532,87 @@
   let cardEl = null;
   let cardAnchorBtn = null;
   let speedHistory = [];
+  let updateState = null;
+  let updateChecking = false;
+  let updateFlashText = '';
+  let updateFlashTimer = 0;
+  let localAckVersion = null;
+
+  function hasUnseenUpdate() {
+    if (!updateState || !updateState.hasUpdate || !updateState.showBadge) return false;
+    if (localAckVersion && updateState.latestVersion && localAckVersion === updateState.latestVersion) return false;
+    return true;
+  }
+
+  function acknowledgeUpdateBadge() {
+    if (!updateState || !updateState.latestVersion) return;
+    const ver = updateState.latestVersion;
+    if (localAckVersion === ver && !updateState.showBadge) return;
+    localAckVersion = ver;
+    updateState = { ...updateState, showBadge: false, seenVersion: ver };
+    // Immediately clear status-bar red dot without waiting for next poll
+    if (barEl) {
+      barEl.querySelectorAll('[data-update-dot]').forEach((n) => n.removeAttribute('data-update-dot'));
+    }
+    if (leftQuotaShadow) {
+      leftQuotaShadow.querySelectorAll('[data-update-dot]').forEach((n) => n.removeAttribute('data-update-dot'));
+    }
+    const base = resolveSidecarUrl();
+    if (base && typeof fetch === 'function') {
+      fetch(`${base}/api/integration`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'acknowledgeUpdate', version: ver }),
+      }).catch(() => {});
+    }
+  }
+
+  async function triggerManualUpdateCheck() {
+    if (updateChecking) return;
+    const base = resolveSidecarUrl();
+    if (!base || typeof fetch !== 'function') return;
+    updateChecking = true;
+    updateFlashText = '';
+    clearTimeout(updateFlashTimer);
+    rerenderActiveCard();
+    try {
+      const res = await fetch(`${base}/api/integration`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'checkUpdates' }),
+      });
+      const json = res.ok ? await res.json().catch(() => null) : null;
+      if (json?.update) {
+        updateState = json.update;
+        // User actively focused/clicked Update: dismiss badge immediately regardless of update choice
+        if (updateState.hasUpdate && updateState.latestVersion) {
+          acknowledgeUpdateBadge();
+        } else if (updateState.status === 'up-to-date') {
+          updateFlashText = `Up to date · v${updateState.currentVersion}`;
+          updateFlashTimer = setTimeout(() => {
+            updateFlashText = '';
+            rerenderActiveCard();
+          }, 3200);
+        } else if (updateState.error) {
+          updateFlashText = `Check failed`;
+          updateFlashTimer = setTimeout(() => {
+            updateFlashText = '';
+            rerenderActiveCard();
+          }, 3200);
+        }
+      }
+    } catch {
+      updateFlashText = 'Check failed';
+      updateFlashTimer = setTimeout(() => {
+        updateFlashText = '';
+        rerenderActiveCard();
+      }, 3200);
+    } finally {
+      updateChecking = false;
+      renderChips();
+      rerenderActiveCard();
+    }
+  }
 
   function getEngine() {
     return globalScope.__apdLayoutEngine || null;
@@ -979,6 +1060,9 @@
         textWrap.appendChild(el('span', 'dim', '—'));
       }
       btn.appendChild(textWrap);
+      if (hasUnseenUpdate()) {
+        btn.setAttribute('data-update-dot', 'true');
+      }
     }
 
     btn.addEventListener('pointerenter', () => scheduleOpenCard(cardKey, btn));
@@ -1778,7 +1862,7 @@
       renderGeminiWindow('Weekly quota', buildWeekIconSvg(), weekWin, 7 * 86400 * 1000);
       frag.appendChild(details);
 
-      // Bottom Reset Time & Timezone controls matching original screenshot
+      // Bottom Reset Time, Timezone & Update Check controls
       const resetRow = el('div', 'quota-reset-row');
       const modeGrp = el('div', 'composition-toggle');
       for (const [val, lbl] of [['countdown', 'Countdown'], ['exact', 'Exact time'], ['exact-tz', 'Exact + zone']]) {
@@ -1793,6 +1877,7 @@
         });
         modeGrp.appendChild(b);
       }
+      const bottomRow = el('div', 'quota-bottom-row');
       const tzGrp = el('div', 'composition-toggle');
       for (const [val, lbl] of [['auto', 'Auto'], ['china', 'UTC+8']]) {
         const b = el('button', 'composition-toggle-btn', lbl);
@@ -1806,8 +1891,53 @@
         });
         tzGrp.appendChild(b);
       }
+
+      // Check Update button in the bottom-right corner of the Quota hover card
+      const upd = updateState;
+      const hasUpd = Boolean(upd && upd.hasUpdate);
+      const unseenUpd = hasUnseenUpdate();
+      const updBtn = el('button', `quota-update-btn${hasUpd ? ' has-update' : ''}${updateChecking ? ' is-checking' : ''}`);
+      updBtn.type = 'button';
+      updBtn.disabled = updateChecking;
+      if (unseenUpd) updBtn.appendChild(el('i', 'quota-update-dot'));
+      updBtn.appendChild(svgEl('svg', { viewBox: '0 0 16 16', width: 11, height: 11, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, [
+        svgEl('path', { d: 'M13.5 7.5a5.5 5.5 0 1 0 1.2 3.6M13.5 3v4.5H9' }),
+      ]));
+      const updLabel = updateChecking
+        ? 'Checking…'
+        : updateFlashText
+          ? updateFlashText
+          : hasUpd
+            ? `Update v${upd.latestVersion}`
+            : 'Check update';
+      updBtn.appendChild(el('span', '', updLabel));
+      updBtn.title = hasUpd
+        ? `New version v${upd.latestVersion} available (current v${upd.currentVersion}). Click to open release.`
+        : `Check for AGY PowerDashboard updates (current v${upd?.currentVersion || '1.0.0'})`;
+
+      // Focusing or hovering the update control clears the red dot regardless of whether user updates
+      const clearBadgeOnFocus = () => {
+        if (hasUnseenUpdate()) {
+          acknowledgeUpdateBadge();
+          updBtn.querySelector('.quota-update-dot')?.remove();
+        }
+      };
+      updBtn.addEventListener('pointerenter', clearBadgeOnFocus);
+      updBtn.addEventListener('focus', clearBadgeOnFocus);
+      updBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        clearBadgeOnFocus();
+        if (hasUpd && upd?.releaseUrl) {
+          try { window.open(upd.releaseUrl, '_blank', 'noopener,noreferrer'); } catch {}
+          return;
+        }
+        void triggerManualUpdateCheck();
+      });
+
+      bottomRow.appendChild(tzGrp);
+      bottomRow.appendChild(updBtn);
       resetRow.appendChild(modeGrp);
-      resetRow.appendChild(tzGrp);
+      resetRow.appendChild(bottomRow);
       frag.appendChild(resetRow);
       return frag;
     }
@@ -1881,7 +2011,7 @@
     clearTimeout(hoverOpenTimer);
     hoverOpenTimer = setTimeout(() => {
       if (!disposed && anchorBtn?.isConnected) openCard(name, anchorBtn);
-    }, 180);
+    }, 45);
   }
 
   function scheduleCloseCard() {
@@ -2279,7 +2409,7 @@
       turnPopOpenTimer = setTimeout(() => {
         turnPopOpenTimer = null;
         if (footerEl.matches(':hover')) reveal();
-      }, 140);
+      }, 45);
     }
   }
 
@@ -2422,6 +2552,14 @@
   function updateMetrics(nextMetrics) {
     if (disposed || !nextMetrics || typeof nextMetrics !== 'object') return;
     metrics = nextMetrics;
+    if (nextMetrics.update && typeof nextMetrics.update === 'object') {
+      const nextUpd = nextMetrics.update;
+      if (localAckVersion && nextUpd.latestVersion === localAckVersion) {
+        updateState = { ...nextUpd, showBadge: false, seenVersion: localAckVersion };
+      } else {
+        updateState = nextUpd;
+      }
+    }
     if (typeof nextMetrics.speed?.tokensPerSec === 'number' && Number.isFinite(nextMetrics.speed.tokensPerSec)) {
       speedHistory.push(nextMetrics.speed.tokensPerSec);
       if (speedHistory.length > 24) speedHistory = speedHistory.slice(-24);
@@ -2534,6 +2672,7 @@
       clearInterval(pollTimer);
       clearTimeout(hoverOpenTimer);
       clearTimeout(hoverCloseTimer);
+      clearTimeout(updateFlashTimer);
       clearTurnFooters();
       document.getElementById(TURN_FOOTER_STYLE_ID)?.remove();
       if (scanRaf !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(scanRaf);

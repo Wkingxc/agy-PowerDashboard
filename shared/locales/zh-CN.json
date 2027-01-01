@@ -161,7 +161,7 @@
   "pref.autoRelaunchDebug.label": "自动带调试端口重启",
   "pref.autoRelaunchDebug.hint": "仅在调试端口不可达且经确认时辅助重启宿主",
   "pref.autoCheckUpdates.label": "自动检查上游更新",
-  "pref.autoCheckUpdates.hint": "默认关闭，不进行后台联网检查",
+  "pref.autoCheckUpdates.hint": "每 24 小时自动检查一次更新，有新版本时在状态栏显示红点提示",
   "dubias.title": "模型指纹检测 · Dubias",
   "dubias.subtitle": "基于 Ikaleio/dubias 统计学随机整数分布，校验任意所选模型的真实底层指纹",
   "dubias.selectModel": "选择待测模型",

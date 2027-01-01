@@ -161,7 +161,7 @@
   "pref.autoRelaunchDebug.label": "Auto-Relaunch with Debug Port",
   "pref.autoRelaunchDebug.hint": "Assist relaunching host with debug port only when confirmed",
   "pref.autoCheckUpdates.label": "Auto-Check Upstream Updates",
-  "pref.autoCheckUpdates.hint": "Disabled by default; no background update network requests",
+  "pref.autoCheckUpdates.hint": "Automatically checks for updates once every 24 hours and shows a status bar dot",
   "dubias.title": "Model Fingerprint · Dubias",
   "dubias.subtitle": "Statistical random-integer fingerprinting (Ikaleio/dubias) to verify any selectable model",
   "dubias.selectModel": "Target Model",

@@ -510,6 +510,21 @@ svg.cat-badge .speed-bolt-icon {
   background: var(--apd-danger);
 }
 
+/* Unseen update notification red dot on the status bar quota chip */
+[data-card="quota"][data-update-dot="true"]::before {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  z-index: 2;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 0 1.5px var(--apd-card);
+  pointer-events: none;
+}
+
 :host([data-tier="icons-only"]) [data-card="quota"][data-quota-dot]::after {
   left: 15px;
 }
@@ -1560,13 +1575,71 @@ dl.stats-grid strong {
 
 .quota-reset-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 7px;
   margin-top: 9px;
   padding-top: 8px;
   border-top: 1px solid var(--apd-separator);
+}
+
+.quota-bottom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.quota-update-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--apd-border);
+  background: var(--apd-control);
+  color: var(--apd-label);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.quota-update-btn:hover:not(:disabled),
+.quota-update-btn:focus-visible {
+  background: var(--apd-hover);
+  color: var(--apd-foreground);
+  border-color: color-mix(in srgb, var(--apd-accent) 45%, var(--apd-border));
+}
+
+.quota-update-btn.has-update {
+  border-color: color-mix(in srgb, #ef4444 48%, var(--apd-border));
+  background: color-mix(in srgb, #ef4444 12%, var(--apd-control));
+  color: var(--apd-foreground);
+}
+
+.quota-update-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.quota-update-btn.is-checking svg {
+  animation: apd-upd-spin 0.9s linear infinite;
+}
+
+.quota-update-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ef4444;
+  flex: none;
+}
+
+@keyframes apd-upd-spin {
+  to { transform: rotate(360deg); }
 }
 
 /* Live Sessions Card */
