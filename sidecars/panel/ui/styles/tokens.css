@@ -1,0 +1,253 @@
+/* AGY PowerDashboard — Design Tokens, Themes, Presets & Wallpaper Backdrop */
+:root {
+  --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  /* Default Dark Panel Palette (matches shared/theme-tokens.mjs PANEL_PALETTES.dark) */
+  --pt-canvas: #101012;
+  --pt-tint: #1a1a1e;
+  --pt-rail: #2b2b30;
+  --pt-sheet: #1a1a1e;
+  --pt-sheet-elevated: #232329;
+  --pt-rule: #303034;
+  --pt-fg: #eceef2;
+  --pt-sub: #adaeb8;
+  --pt-accent: #4081ee;
+  --pt-focus: #85a8ff;
+  --pt-health: #8bc790;
+  --pt-green: #75b47b;
+  --pt-warn: #eebc62;
+  --pt-red: #f68279;
+  --pt-cell: #303137;
+  --pt-nav-active: #34343a;
+  --pt-on-accent: #ffffff;
+
+  /* Bar / Segment Palette defaults (dark) */
+  --apd-accent: #85a8ff;
+  --apd-context-accent: #7688b2;
+  --apd-quota-accent: #7ea5ff;
+  --apd-claude-accent: #e07a5f;
+  --apd-success: #8bb19b;
+  --apd-warning: #f59e0b;
+  --apd-danger: #e99b9b;
+  --apd-seg-chat: #2ee6a6;
+  --apd-seg-tool: #f28c38;
+  --apd-seg-system: #94a3b8;
+  --apd-seg-rules: #f05a67;
+  --apd-seg-skills: #38d97c;
+  --apd-seg-subagents: #cf79f2;
+  --apd-seg-plugins: #f5b82e;
+  --apd-seg-mcp: #ec5a96;
+  --apd-seg-thinking: #a78bfa;
+  --apd-seg-reply: #60a5fa;
+  --apd-seg-assistant: #7494b8;
+  --apd-seg-other: #64748b;
+
+  /* Wallpaper dynamic variables */
+  --wp-scrim: 68%;
+  --wp-blur: 4px;
+  --wp-card-opacity: 100%;
+
+  color-scheme: dark;
+}
+
+:root[data-apd-theme="light"] {
+  --pt-canvas: #ffffff;
+  --pt-tint: #f6f7f9;
+  --pt-rail: #eceef2;
+  --pt-sheet: #f6f7f9;
+  --pt-sheet-elevated: #ffffff;
+  --pt-rule: #dfe3ea;
+  --pt-fg: #1a1d24;
+  --pt-sub: #5f6775;
+  --pt-accent: #2e70df;
+  --pt-focus: #2e70df;
+  --pt-health: #2e7d52;
+  --pt-green: #38845c;
+  --pt-warn: #a66310;
+  --pt-red: #b33834;
+  --pt-cell: #e3e6ea;
+  --pt-nav-active: #ffffff;
+  --pt-on-accent: #ffffff;
+
+  --apd-accent: #315fc4;
+  --apd-context-accent: #4e6799;
+  --apd-quota-accent: #4678e6;
+  --apd-claude-accent: #c65d3b;
+  --apd-success: #347451;
+  --apd-warning: #d97706;
+  --apd-danger: #b13c3c;
+  --apd-seg-chat: #0f9f74;
+  --apd-seg-tool: #d97706;
+  --apd-seg-system: #64748b;
+  --apd-seg-rules: #dc3545;
+  --apd-seg-skills: #16a34a;
+  --apd-seg-subagents: #a855f7;
+  --apd-seg-plugins: #ca8a04;
+  --apd-seg-mcp: #db2777;
+  --apd-seg-thinking: #7c3aed;
+  --apd-seg-reply: #2563eb;
+  --apd-seg-assistant: #476f95;
+  --apd-seg-other: #475569;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-apd-theme]) {
+    --pt-canvas: #ffffff;
+    --pt-tint: #f6f7f9;
+    --pt-rail: #eceef2;
+    --pt-sheet: #f6f7f9;
+    --pt-sheet-elevated: #ffffff;
+    --pt-rule: #dfe3ea;
+    --pt-fg: #1a1d24;
+    --pt-sub: #5f6775;
+    --pt-accent: #2e70df;
+    --pt-focus: #2e70df;
+    --pt-health: #2e7d52;
+    --pt-green: #38845c;
+    --pt-warn: #a66310;
+    --pt-red: #b33834;
+    --pt-cell: #e3e6ea;
+    --pt-nav-active: #ffffff;
+    --pt-on-accent: #ffffff;
+    color-scheme: light;
+  }
+}
+
+/* 6 Panel Theme Presets */
+:root[data-apd-preset="tokyo-night"] {
+  --pt-canvas: #161822;
+  --pt-tint: #1e2230;
+  --pt-rail: #262b3d;
+  --pt-sheet: #212536;
+  --pt-sheet-elevated: #272c40;
+  --pt-rule: #333952;
+  --pt-fg: #d5ddf8;
+  --pt-sub: #9aa5ce;
+  --pt-accent: #7aa2f7;
+  --pt-focus: #7aa2f7;
+  --pt-nav-active: #2e344a;
+  color-scheme: dark;
+}
+
+:root[data-apd-preset="catppuccin"] {
+  --pt-canvas: #1b1b2b;
+  --pt-tint: #232336;
+  --pt-rail: #2e2e46;
+  --pt-sheet: #26263a;
+  --pt-sheet-elevated: #2e2e46;
+  --pt-rule: #3b3b56;
+  --pt-fg: #dce2f9;
+  --pt-sub: #a6adc8;
+  --pt-accent: #cba6f7;
+  --pt-focus: #cba6f7;
+  --pt-nav-active: #353552;
+  color-scheme: dark;
+}
+
+:root[data-apd-preset="nord"] {
+  --pt-canvas: #222731;
+  --pt-tint: #282e3a;
+  --pt-rail: #323a49;
+  --pt-sheet: #2c3340;
+  --pt-sheet-elevated: #333b4a;
+  --pt-rule: #3e4859;
+  --pt-fg: #eceff4;
+  --pt-sub: #b6c0d1;
+  --pt-accent: #88c0d0;
+  --pt-focus: #88c0d0;
+  --pt-nav-active: #394354;
+  color-scheme: dark;
+}
+
+:root[data-apd-preset="warm-paper"] {
+  --pt-canvas: #f5f0e6;
+  --pt-tint: #efe8da;
+  --pt-rail: #e6ddcc;
+  --pt-sheet: #fffcf6;
+  --pt-sheet-elevated: #ffffff;
+  --pt-rule: #ddd3c0;
+  --pt-fg: #29231c;
+  --pt-sub: #695c4c;
+  --pt-accent: #b45309;
+  --pt-focus: #b45309;
+  --pt-cell: #e5dccb;
+  --pt-nav-active: #fffcf6;
+  color-scheme: light;
+}
+
+:root[data-apd-preset="matcha"] {
+  --pt-canvas: #edf4ee;
+  --pt-tint: #e3eee5;
+  --pt-rail: #d7e6da;
+  --pt-sheet: #f9fcf9;
+  --pt-sheet-elevated: #ffffff;
+  --pt-rule: #c8dbc9;
+  --pt-fg: #1c2d23;
+  --pt-sub: #4d6657;
+  --pt-accent: #2b7a4b;
+  --pt-focus: #2b7a4b;
+  --pt-cell: #d8e7da;
+  --pt-nav-active: #f9fcf9;
+  color-scheme: light;
+}
+
+/* Optional Panel Wallpaper Layer */
+.apd-wallpaper {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  display: none;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  filter: blur(var(--wp-blur, 4px));
+  transform: scale(1.04);
+}
+
+.apd-wallpaper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--pt-canvas) var(--wp-scrim, 68%), transparent);
+}
+
+:root[data-apd-wallpaper="preset"] .apd-wallpaper,
+:root[data-apd-wallpaper="custom"] .apd-wallpaper {
+  display: block;
+}
+
+:root[data-apd-wallpaper="preset"][data-apd-wallpaper-id="aurora"] .apd-wallpaper {
+  background-image:
+    radial-gradient(ellipse 80% 60% at 15% 10%, color-mix(in srgb, var(--pt-accent) 34%, transparent), transparent 65%),
+    radial-gradient(ellipse 70% 55% at 85% 25%, color-mix(in srgb, var(--pt-green) 26%, transparent), transparent 60%),
+    radial-gradient(ellipse 65% 50% at 50% 90%, color-mix(in srgb, var(--apd-seg-subagents) 22%, transparent), transparent 65%);
+}
+
+:root[data-apd-wallpaper="preset"][data-apd-wallpaper-id="dawn"] .apd-wallpaper {
+  background-image:
+    radial-gradient(ellipse 75% 55% at 20% 20%, color-mix(in srgb, var(--pt-warn) 28%, transparent), transparent 65%),
+    radial-gradient(ellipse 70% 60% at 85% 80%, color-mix(in srgb, var(--pt-accent) 26%, transparent), transparent 65%);
+}
+
+:root[data-apd-wallpaper="preset"][data-apd-wallpaper-id="nebula"] .apd-wallpaper {
+  background-image:
+    radial-gradient(circle at 25% 30%, color-mix(in srgb, var(--apd-seg-thinking) 30%, transparent), transparent 55%),
+    radial-gradient(circle at 78% 22%, color-mix(in srgb, var(--pt-accent) 28%, transparent), transparent 52%),
+    radial-gradient(circle at 60% 82%, color-mix(in srgb, var(--apd-seg-mcp) 22%, transparent), transparent 58%);
+}
+
+:root[data-apd-wallpaper="preset"][data-apd-wallpaper-id="paper-grain"] .apd-wallpaper {
+  background-image:
+    repeating-linear-gradient(45deg, color-mix(in srgb, var(--pt-fg) 3%, transparent) 0 1px, transparent 1px 8px),
+    repeating-linear-gradient(-45deg, color-mix(in srgb, var(--pt-fg) 2%, transparent) 0 1px, transparent 1px 10px);
+}
+
+:root[data-apd-wallpaper="preset"] .sheet,
+:root[data-apd-wallpaper="custom"] .sheet {
+  background: color-mix(in srgb, var(--pt-sheet) var(--wp-card-opacity, 82%), transparent);
+  backdrop-filter: blur(8px);
+}

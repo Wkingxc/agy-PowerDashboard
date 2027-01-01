@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AGY PowerDashboard</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <div class="workspace" id="apd-workspace">
+    <div class="apd-wallpaper" id="apd-wallpaper" aria-hidden="true"></div>
+    <header class="apd-header">
+      <div class="brand">
+        <i class="brand-badge" id="apd-brand-icon" aria-hidden="true"></i>
+        <span class="brand-title">AGY PowerDashboard</span>
+        <span class="conn-dot" id="apd-conn-dot" title="Disconnected" aria-label="Connection status"></span>
+      </div>
+      <nav class="apd-nav" id="apd-nav" role="tablist" aria-label="Dashboard Navigation">
+        <button type="button" role="tab" data-tab="overview" aria-selected="true" class="selected">概览</button>
+        <button type="button" role="tab" data-tab="session" aria-selected="false">会话</button>
+        <button type="button" role="tab" data-tab="requests" aria-selected="false">请求</button>
+        <button type="button" role="tab" data-tab="quota" aria-selected="false">额度</button>
+        <button type="button" role="tab" data-tab="prices" aria-selected="false">价格</button>
+        <button type="button" role="tab" data-tab="settings" aria-selected="false">设置</button>
+      </nav>
+      <button type="button" class="icon refresh-btn" id="apd-refresh-btn" title="刷新" aria-label="刷新"></button>
+    </header>
+    <article class="apd-scroll" id="apd-scroll">
+      <main class="content" id="apd-content"></main>
+    </article>
+    <div class="apd-toast" id="apd-toast" role="status" aria-live="polite"></div>
+  </div>
+</body>
+</html>
