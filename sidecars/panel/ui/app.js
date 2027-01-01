@@ -473,6 +473,29 @@
             APD.state.showToast(APD.i18n.getLang() === 'en' ? 'Already up to date' : '当前已是最新版本');
           }
         } catch (err) { APD.state.showToast(err.message); }
+      } else if (el.hasAttribute('data-apply-update')) {
+        const ver = el.getAttribute('data-release-ver') || null;
+        APD.state.set({ updateApplying: true });
+        try {
+          if (ver) {
+            await APD.api.postIntegration({ action: 'acknowledgeUpdate', version: ver }).catch(function () {});
+          }
+          const res = await APD.api.postIntegration({ action: 'applyUpdate' });
+          APD.state.set({ integration: res, updateApplying: false });
+          const upd = res && res.update;
+          if (upd && upd.needsRestart) {
+            APD.state.showToast(
+              APD.i18n.getLang() === 'en'
+                ? 'Updated to v' + upd.installedVersion + '. Restart Antigravity to take effect.'
+                : '已覆盖更新至 v' + upd.installedVersion + '，请重启 Antigravity 生效'
+            );
+          } else if (upd && upd.error) {
+            APD.state.showToast(APD.i18n.getLang() === 'en' ? 'Update failed: ' + upd.error : '更新失败：' + upd.error);
+          }
+        } catch (err) {
+          APD.state.set({ updateApplying: false });
+          APD.state.showToast(err.message);
+        }
       } else if (el.hasAttribute('data-open-release')) {
         const url = el.getAttribute('data-open-release');
         const ver = el.getAttribute('data-release-ver') || null;
@@ -646,7 +669,7 @@
       }
       if (heatTipAnchor) hideHeatTip();
 
-      const updBtn = e.target.closest('[data-check-updates],[data-open-release]');
+      const updBtn = e.target.closest('[data-check-updates],[data-apply-update],[data-open-release]');
       if (updBtn) {
         const curUpd = APD.state.get().integration && APD.state.get().integration.update;
         if (curUpd && curUpd.showBadge) {

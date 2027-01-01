@@ -1,8 +1,22 @@
 // Frozen shared constants for AGY PowerDashboard (Antigravity Desktop plugin).
+import { readFileSync } from 'node:fs';
+
+function readManifestVersion() {
+  try {
+    const raw = readFileSync(new URL('../plugin.json', import.meta.url), 'utf8').replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.version === 'string' && parsed.version.trim()) {
+      return parsed.version.trim();
+    }
+  } catch {
+    // Fallback if manifest is unreadable.
+  }
+  return '1.0.0';
+}
 
 export const PLUGIN_ID = 'agy-powerdashboard';
 export const PLUGIN_DISPLAY_NAME = 'AGY PowerDashboard';
-export const PLUGIN_VERSION = '1.0.0';
+export const PLUGIN_VERSION = readManifestVersion();
 export const LEGACY_PLUGIN_ID = 'antigravity-pulse';
 export const LEGACY_DATA_DIR_NAME = 'AntigravityPulse';
 export const DATA_DIR_NAME = 'AGYPowerDashboard';

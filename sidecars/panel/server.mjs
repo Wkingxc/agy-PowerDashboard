@@ -261,7 +261,11 @@ export async function createPanelServer({
     wallpaperService: wpService,
   });
   const relaunchService = debugRelaunchService || new DebugRelaunchService({ paths });
-  const updService = updateService || new UpdateService({ stateDir: paths.stateDir, preferencesStore: prefsStore });
+  const updService = updateService || new UpdateService({
+    stateDir: paths.stateDir,
+    pluginInstallDir: paths.pluginInstallDir,
+    preferencesStore: prefsStore,
+  });
 
   const aggregator = new TelemetryAggregator({
     lsClient: ls,
@@ -614,6 +618,8 @@ export async function createPanelServer({
           let updateInfo = null;
           if (body.action === 'checkUpdates') {
             updateInfo = await updService.check({ force: true }).catch(() => null);
+          } else if (body.action === 'applyUpdate') {
+            updateInfo = await updService.applyUpdate().catch(() => null);
           } else if (body.action === 'acknowledgeUpdate') {
             updateInfo = await updService.acknowledge(body.version || null).catch(() => null);
           } else {

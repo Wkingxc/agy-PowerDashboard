@@ -534,6 +534,7 @@
   let speedHistory = [];
   let updateState = null;
   let updateChecking = false;
+  let updateApplying = false;
   let updateFlashText = '';
   let updateFlashTimer = 0;
   let localAckVersion = null;
@@ -567,8 +568,48 @@
     }
   }
 
+  async function triggerApplyUpdate() {
+    if (updateApplying || updateChecking) return;
+    const base = resolveSidecarUrl();
+    if (!base || typeof fetch !== 'function') return;
+    updateApplying = true;
+    updateFlashText = '';
+    clearTimeout(updateFlashTimer);
+    rerenderActiveCard();
+    try {
+      const res = await fetch(`${base}/api/integration`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'applyUpdate' }),
+      });
+      const json = res.ok ? await res.json().catch(() => null) : null;
+      if (json?.update) {
+        updateState = json.update;
+        if (updateState.needsRestart) {
+          updateFlashText = `Updated v${updateState.installedVersion} · Restart`;
+        } else if (updateState.error) {
+          updateFlashText = 'Update failed';
+          updateFlashTimer = setTimeout(() => {
+            updateFlashText = '';
+            rerenderActiveCard();
+          }, 4000);
+        }
+      }
+    } catch {
+      updateFlashText = 'Update failed';
+      updateFlashTimer = setTimeout(() => {
+        updateFlashText = '';
+        rerenderActiveCard();
+      }, 4000);
+    } finally {
+      updateApplying = false;
+      renderChips();
+      rerenderActiveCard();
+    }
+  }
+
   async function triggerManualUpdateCheck() {
-    if (updateChecking) return;
+    if (updateChecking || updateApplying) return;
     const base = resolveSidecarUrl();
     if (!base || typeof fetch !== 'function') return;
     updateChecking = true;
@@ -1892,28 +1933,36 @@
         tzGrp.appendChild(b);
       }
 
-      // Check Update button in the bottom-right corner of the Quota hover card
+      // Check / Apply Update button in the bottom-right corner of the Quota hover card
       const upd = updateState;
       const hasUpd = Boolean(upd && upd.hasUpdate);
+      const needsRestart = Boolean(upd && upd.needsRestart && !hasUpd);
       const unseenUpd = hasUnseenUpdate();
-      const updBtn = el('button', `quota-update-btn${hasUpd ? ' has-update' : ''}${updateChecking ? ' is-checking' : ''}`);
+      const busyUpd = updateChecking || updateApplying;
+      const updBtn = el('button', `quota-update-btn${hasUpd || needsRestart ? ' has-update' : ''}${busyUpd ? ' is-checking' : ''}`);
       updBtn.type = 'button';
-      updBtn.disabled = updateChecking;
+      updBtn.disabled = busyUpd;
       if (unseenUpd) updBtn.appendChild(el('i', 'quota-update-dot'));
       updBtn.appendChild(svgEl('svg', { viewBox: '0 0 16 16', width: 11, height: 11, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, [
         svgEl('path', { d: 'M13.5 7.5a5.5 5.5 0 1 0 1.2 3.6M13.5 3v4.5H9' }),
       ]));
-      const updLabel = updateChecking
-        ? 'Checking…'
-        : updateFlashText
-          ? updateFlashText
-          : hasUpd
-            ? `Update v${upd.latestVersion}`
-            : 'Check update';
+      const updLabel = updateApplying
+        ? 'Updating…'
+        : updateChecking
+          ? 'Checking…'
+          : updateFlashText
+            ? updateFlashText
+            : needsRestart
+              ? `Updated v${upd.installedVersion} · Restart`
+              : hasUpd
+                ? `Update v${upd.latestVersion}`
+                : 'Check update';
       updBtn.appendChild(el('span', '', updLabel));
-      updBtn.title = hasUpd
-        ? `New version v${upd.latestVersion} available (current v${upd.currentVersion}). Click to open release.`
-        : `Check for AGY PowerDashboard updates (current v${upd?.currentVersion || '1.0.0'})`;
+      updBtn.title = needsRestart
+        ? `Updated to v${upd.installedVersion}. Restart Antigravity Desktop to take effect.`
+        : hasUpd
+          ? `Click to download & install v${upd.latestVersion} (current v${upd.currentVersion}).`
+          : `Check plugin.json for updates (current v${upd?.currentVersion || '1.0.0'})`;
 
       // Focusing or hovering the update control clears the red dot regardless of whether user updates
       const clearBadgeOnFocus = () => {
@@ -1927,8 +1976,12 @@
       updBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         clearBadgeOnFocus();
-        if (hasUpd && upd?.releaseUrl) {
-          try { window.open(upd.releaseUrl, '_blank', 'noopener,noreferrer'); } catch {}
+        if (needsRestart) {
+          globalScope.__apdSidebarShell?.openPanel?.('settings', 'system');
+          return;
+        }
+        if (hasUpd) {
+          void triggerApplyUpdate();
           return;
         }
         void triggerManualUpdateCheck();

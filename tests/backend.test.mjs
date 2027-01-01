@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { deflateRawSync } from 'node:zlib';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -421,29 +422,101 @@ test('/api/migrate + telemetry aggregator: migrates synthetic antigravity-pulse 
   }
 });
 
-test('UpdateService: 24h interval, red-dot badge push, and permanent dismiss on focus/acknowledge', async () => {
+// Minimal real ZIP builder for testing pure-Node UpdateService ZIP extraction & overwrite
+function buildTestZip(files) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const { name, content, deflate = false } of files) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const rawBuf = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
+    const compBuf = deflate ? deflateRawSync(rawBuf) : rawBuf;
+    const method = deflate ? 8 : 0;
+
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt32LE(compBuf.length, 18);
+    lfh.writeUInt32LE(rawBuf.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    localParts.push(lfh, nameBuf, compBuf);
+
+    const cdh = Buffer.alloc(46);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(method, 10);
+    cdh.writeUInt32LE(compBuf.length, 20);
+    cdh.writeUInt32LE(rawBuf.length, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt32LE(offset, 42);
+    centralParts.push(cdh, nameBuf);
+
+    offset += lfh.length + nameBuf.length + compBuf.length;
+  }
+  const cdBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+test('UpdateService: plugin.json 24h check, dismiss-on-focus red dot, and 1-click ZIP overwrite', async () => {
   assert.equal(UPDATE_CHECK_INTERVAL_MS, 24 * 60 * 60 * 1000);
   assert.equal(compareSemver('1.1.0', '1.0.0'), 1);
   assert.equal(compareSemver('1.0.0', '1.0.0'), 0);
   assert.equal(compareSemver('0.9.9', '1.0.0'), -1);
 
   const tmp = await createTempEnv();
+  const installDir = join(tmp.root, 'installed-plugin');
+  await mkdir(join(installDir, 'host'), { recursive: true });
+  await mkdir(join(installDir, 'data'), { recursive: true });
+  await writeFile(join(installDir, 'plugin.json'), JSON.stringify({ name: 'agy-powerdashboard', version: '1.0.0' }));
+  await writeFile(join(installDir, 'host', 'inline-bar.js'), '// old v1.0.0');
+  await writeFile(join(installDir, 'host', 'obsolete-file.js'), '// should be cleaned up');
+  await writeFile(join(installDir, 'data', 'keep-user-data.txt'), 'preserve-me');
+
   let clock = Date.parse('2027-01-01T10:00:00Z');
-  let fetchCount = 0;
-  let remoteTag = 'v1.2.0';
-  const mockFetch = async () => {
-    fetchCount++;
-    return {
-      ok: true,
-      status: 200,
-      async json() {
-        return { tag_name: remoteTag, html_url: `https://github.com/Wkingxc/agy-PowerDashboard/releases/tag/${remoteTag}`, name: remoteTag };
-      },
-    };
+  let manifestFetchCount = 0;
+  let zipFetchCount = 0;
+  let remoteVersion = '1.2.0';
+  const mockFetch = async (urlStr) => {
+    if (String(urlStr).includes('raw.githubusercontent.com') && String(urlStr).includes('plugin.json')) {
+      manifestFetchCount++;
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { name: 'agy-powerdashboard', version: remoteVersion };
+        },
+      };
+    }
+    if (String(urlStr).includes('codeload.github.com') && String(urlStr).includes('/zip/refs/heads/main')) {
+      zipFetchCount++;
+      const zip = buildTestZip([
+        { name: 'agy-PowerDashboard-main/plugin.json', content: JSON.stringify({ name: 'agy-powerdashboard', version: remoteVersion }), deflate: true },
+        { name: 'agy-PowerDashboard-main/host/inline-bar.js', content: `// updated v${remoteVersion}`, deflate: true },
+        { name: 'agy-PowerDashboard-main/shared/constants.mjs', content: `export const PLUGIN_VERSION = '${remoteVersion}';`, deflate: false },
+        { name: 'agy-PowerDashboard-main/README.md', content: '# ignored non-runtime file', deflate: true },
+      ]);
+      return {
+        ok: true,
+        status: 200,
+        async arrayBuffer() {
+          return zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength);
+        },
+      };
+    }
+    return { ok: false, status: 404, async json() { return {}; } };
   };
 
   const upd = new UpdateService({
     stateDir: tmp.paths.stateDir,
+    pluginInstallDir: installDir,
     currentVersion: '1.0.0',
     fetchImpl: mockFetch,
     now: () => clock,
@@ -457,9 +530,9 @@ test('UpdateService: 24h interval, red-dot badge push, and permanent dismiss on 
   });
   const { port } = await panel.listen(0);
   try {
-    // 1. First automatic check finds v1.2.0 -> hasUpdate=true, showBadge=true
+    // 1. First automatic check reads plugin.json -> finds v1.2.0, hasUpdate=true, showBadge=true
     const st1 = await upd.check({ force: false });
-    assert.equal(fetchCount, 1);
+    assert.equal(manifestFetchCount, 1);
     assert.equal(st1.hasUpdate, true);
     assert.equal(st1.showBadge, true);
     assert.equal(st1.latestVersion, '1.2.0');
@@ -467,7 +540,7 @@ test('UpdateService: 24h interval, red-dot badge push, and permanent dismiss on 
     // 2. Second non-forced check within 24h is skipped
     clock += 12 * 3600 * 1000;
     await upd.check({ force: false });
-    assert.equal(fetchCount, 1, 'must throttle automatic checks to 1 per day');
+    assert.equal(manifestFetchCount, 1, 'must throttle automatic checks to 1 per day');
 
     // 3. /api/metrics exposes update.showBadge=true for the status bar red dot
     const met1 = await httpCall(port, { path: API_ROUTES.METRICS });
@@ -486,6 +559,7 @@ test('UpdateService: 24h interval, red-dot badge push, and permanent dismiss on 
     // 5. Even after reload from disk, red dot stays dismissed for v1.2.0
     const updReloaded = new UpdateService({
       stateDir: tmp.paths.stateDir,
+      pluginInstallDir: installDir,
       currentVersion: '1.0.0',
       fetchImpl: mockFetch,
       now: () => clock,
@@ -494,13 +568,45 @@ test('UpdateService: 24h interval, red-dot badge push, and permanent dismiss on 
     assert.equal(stReloaded.hasUpdate, true);
     assert.equal(stReloaded.showBadge, false);
 
-    // 6. After 24h when a newer v1.3.0 releases, red dot reappears
+    // 6. After 24h when plugin.json bumps to 1.3.0, red dot reappears
     clock += 24 * 3600 * 1000 + 1000;
-    remoteTag = 'v1.3.0';
+    remoteVersion = '1.3.0';
     const stNew = await upd.check({ force: false });
-    assert.equal(fetchCount, 2);
+    assert.equal(manifestFetchCount, 2);
     assert.equal(stNew.latestVersion, '1.3.0');
     assert.equal(stNew.showBadge, true);
+
+    // 7. 1-click applyUpdate downloads ZIP and overwrites runtime files while preserving user data
+    const applyRes = await httpCall(port, {
+      method: 'POST',
+      path: API_ROUTES.INTEGRATION,
+      body: { action: 'applyUpdate' },
+    });
+    assert.equal(applyRes.status, 200);
+    assert.equal(zipFetchCount, 1);
+    assert.equal(applyRes.json.update.needsRestart, true);
+    assert.equal(applyRes.json.update.installedVersion, '1.3.0');
+    assert.equal(applyRes.json.update.hasUpdate, false);
+    assert.equal(applyRes.json.update.showBadge, false);
+
+    const installedManifest = JSON.parse(await readFile(join(installDir, 'plugin.json'), 'utf8'));
+    assert.equal(installedManifest.version, '1.3.0');
+    assert.equal(await readFile(join(installDir, 'host', 'inline-bar.js'), 'utf8'), '// updated v1.3.0');
+    assert.equal(existsSync(join(installDir, 'host', 'obsolete-file.js')), false, 'stale runtime files must be removed');
+    assert.equal(existsSync(join(installDir, 'README.md')), false, 'non-runtime files must not be copied into plugin dir');
+    assert.equal(await readFile(join(installDir, 'data', 'keep-user-data.txt'), 'utf8'), 'preserve-me', 'user data must be preserved');
+
+    // 8. After sidecar restarts at v1.3.0, needsRestart clears automatically
+    const updPostRestart = new UpdateService({
+      stateDir: tmp.paths.stateDir,
+      pluginInstallDir: installDir,
+      currentVersion: '1.3.0',
+      fetchImpl: mockFetch,
+      now: () => clock,
+    });
+    const stAfter = await updPostRestart.getStatus();
+    assert.equal(stAfter.needsRestart, false);
+    assert.equal(stAfter.hasUpdate, false);
   } finally {
     await panel.close();
     await rm(tmp.root, { recursive: true, force: true });

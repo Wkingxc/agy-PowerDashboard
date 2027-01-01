@@ -411,20 +411,32 @@
     // About & Update Check
     const upd = integ.update || {};
     const hasUpd = Boolean(upd.hasUpdate && upd.latestVersion);
-    const updStatusText = hasUpd
-      ? (isEn ? 'New version v' + upd.latestVersion + ' available' : '发现新版本 v' + upd.latestVersion)
-      : upd.checkedAt
-        ? (isEn ? 'Up to date · Last checked ' : '已是最新版本 · 上次检查 ') + APD.i18n.fmtShortDate(upd.checkedAt)
-        : (isEn ? 'Auto-checks once every 24 hours' : '每 24 小时自动检查一次更新');
+    const needsRestart = Boolean(upd.needsRestart && upd.installedVersion && !hasUpd);
+    const applying = Boolean(st.updateApplying || upd.applying);
+    const updStatusText = applying
+      ? (isEn ? 'Downloading and overwriting plugin files…' : '正在下载并覆盖更新插件文件…')
+      : needsRestart
+        ? (isEn ? 'Updated to v' + upd.installedVersion + ' · Restart Antigravity to apply' : '已覆盖更新至 v' + upd.installedVersion + '，请重启 Antigravity 生效')
+        : hasUpd
+          ? (isEn ? 'New version v' + upd.latestVersion + ' available (plugin.json)' : '发现新版本 v' + upd.latestVersion + '（可直接下载覆盖）')
+          : upd.error
+            ? (isEn ? 'Update error: ' + upd.error : '更新异常：' + upd.error)
+            : upd.checkedAt
+              ? (isEn ? 'Up to date · Last checked ' : '已是最新版本 · 上次检查 ') + APD.i18n.fmtShortDate(upd.checkedAt)
+              : (isEn ? 'Auto-checks plugin.json once every 24 hours' : '每 24 小时自动比对仓库 plugin.json 版本号');
 
     html += '<section class="pref-section"><div class="section-label">' + (isEn ? 'About & Updates' : '关于与更新') + '</div>' +
       '<div class="sheet"><div class="option"><div><b>AGY PowerDashboard · v' + esc(integ.version || '1.0.0') + '</b>' +
       '<small>' + esc(updStatusText) + '</small></div>' +
       '<div class="actions">' +
-      (hasUpd && upd.releaseUrl
-        ? '<button type="button" class="primary" data-open-release="' + esc(upd.releaseUrl) + '" data-release-ver="' + esc(upd.latestVersion) + '">' + (isEn ? 'Open v' + esc(upd.latestVersion) : '查看 v' + esc(upd.latestVersion)) + '</button>'
+      (hasUpd
+        ? '<button type="button" class="primary" data-apply-update data-release-ver="' + esc(upd.latestVersion) + '"' + (applying ? ' disabled' : '') + '>' +
+          (applying
+            ? (isEn ? 'Updating…' : '更新中…')
+            : (isEn ? 'Install v' + esc(upd.latestVersion) : '一键更新 v' + esc(upd.latestVersion))) +
+          '</button>'
         : '') +
-      '<button type="button" class="pill" data-check-updates>' + (isEn ? 'Check Updates' : '检查更新') + '</button>' +
+      '<button type="button" class="pill" data-check-updates' + (applying ? ' disabled' : '') + '>' + (isEn ? 'Check Updates' : '检查更新') + '</button>' +
       '</div></div></div></section>';
 
     return html;
