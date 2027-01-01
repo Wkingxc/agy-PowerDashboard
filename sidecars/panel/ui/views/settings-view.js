@@ -173,9 +173,8 @@
     const visible = order.filter(function (k) { return !hidden.has(k); });
     const isMinimal = prefs.stripMode === 'minimal';
     const isClassic = prefs.barVisualStyle === 'classic';
-    const lang = String(prefs.language || '').toLowerCase();
-    const ctxShort = lang === 'zh-cn' || lang === 'zh-tw' ? '上下文' : 'Ctx';
-    const wkShort = lang === 'zh-cn' ? '周' : lang === 'zh-tw' ? '週' : 'Wk';
+    const ctxShort = 'Ctx';
+    const wkShort = 'Wk';
 
     const quotaRingSvg = function (pct, stroke, isDual) {
       if (isDual) {
@@ -208,7 +207,7 @@
           ? ''
           : (prefs.contextChipMode === 'label' ? '<span>' + esc(ctxShort) + '</span>' : '') +
             '<strong>42%</strong>' +
-            (prefs.contextChipMode === 'rounds' ? '<span class="dim">· ' + (isEn ? '14T' : '14轮') + '</span>' : '');
+            (prefs.contextChipMode === 'rounds' ? '<span class="dim">· 14T</span>' : '');
         return '<span class="live-bar-chip"' + textStyle + '>' + ringSpan + inner + '</span>';
       }
       if (key === 'cache') {

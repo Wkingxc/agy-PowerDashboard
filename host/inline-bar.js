@@ -647,7 +647,7 @@
 
   function applyPrefsAttributes(target, { isLeft = false } = {}) {
     if (!target) return;
-    target.setAttribute('lang', prefs.language || 'zh-CN');
+    target.setAttribute('lang', 'en');
     target.setAttribute('data-visual-style', prefs.barVisualStyle || 'pill');
     target.setAttribute('data-placement', prefs.barPlacement || 'inline');
     target.setAttribute('data-cache-chip-mode', prefs.cacheChipMode || 'tokens');
@@ -824,23 +824,16 @@
     return null;
   }
 
+  // Inline status bar always stays concise English regardless of panel language.
   function contextShortLabel() {
-    const lang = String(prefs.language || '').toLowerCase();
-    if (lang === 'zh-cn' || lang === 'zh-tw') return '上下文';
     return 'Ctx';
   }
 
   function weekShortLabel() {
-    const lang = String(prefs.language || '').toLowerCase();
-    if (lang === 'zh-cn') return '周';
-    if (lang === 'zh-tw') return '週';
     return 'Wk';
   }
 
   function roundsChipLabel(rounds) {
-    const lang = String(prefs.language || '').toLowerCase();
-    if (lang === 'zh-cn') return `· ${rounds}轮`;
-    if (lang === 'zh-tw') return `· ${rounds}輪`;
     return `· ${rounds}T`;
   }
 

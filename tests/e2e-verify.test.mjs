@@ -654,6 +654,7 @@ test('e2e regression: plugin:// panelUrl, non-zero context percent from usedFrac
     assert.ok(!barSrc.includes('hostNode.style.cssText ='), 'must never wipe --apd-* theme vars via style.cssText');
     assert.ok(barCss.includes('width: 12px') && barCss.includes('radial-gradient(circle, transparent 43%, #000 47%)'), 'context-ring must match verbatim 12px 43%/47% conic-gradient mask');
     assert.ok(barCss.includes('width: 14px') && barCss.includes('stroke-width: 2.35'), 'quota-ring must match verbatim 14px 2.35 stroke-width');
+    assert.ok(barSrc.includes("return 'Ctx';") && barSrc.includes("return 'Wk';"), 'inline status bar labels must stay English regardless of panel language');
     assert.ok(bundle.includes('window.__apdInlineBar.dispose'), 'CDP bundle must hot-swap dispose stale instances on sidecar reload');
   } finally {
     await rm(tmp, { recursive: true, force: true });
