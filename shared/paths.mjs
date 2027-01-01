@@ -140,9 +140,10 @@ export function platformPaths({
     pricingCacheFile: join(dataDir, 'pricing-official-cache.json'),
     dubiasCacheDir: join(dataDir, 'dubias'),
     accountsDir: join(appStateDir, 'accounts'),
+    migrationSentinelFile: join(dataDir, '.migrated-from-pulse-v1.json'),
     pluginConfig: join(home, '.gemini', 'config', 'config.json'),
-    pluginsDir: join(home, '.gemini', 'antigravity', 'plugins'),
-    pluginInstallDir: join(home, '.gemini', 'antigravity', 'plugins', PLUGIN_ID),
+    pluginsDir: join(home, '.gemini', 'config', 'plugins'),
+    pluginInstallDir: join(home, '.gemini', 'config', 'plugins', PLUGIN_ID),
   };
 }
 
@@ -160,8 +161,13 @@ export function legacyPulsePaths({
     settingsFile: join(stateDir, 'settings.json'),
     preferencesFile: join(stateDir, 'preferences.json'),
     dataDir,
+    usageDir: join(dataDir, 'usage-v1'),
+    historyDir: join(dataDir, 'history-v1'),
+    insightsDir: join(dataDir, 'insights-cache-v1'),
+    pricingCatalogFile: join(dataDir, 'pricing-catalog-v1.json'),
+    quotaSnapshotsFile: join(dataDir, 'quota-snapshots-v1.json'),
     wallpaperFile: join(dataDir, 'wallpaper'),
-    pluginInstallDir: join(home, '.gemini', 'antigravity', 'plugins', LEGACY_PLUGIN_ID),
+    pluginInstallDir: join(home, '.gemini', 'config', 'plugins', LEGACY_PLUGIN_ID),
   };
 }
 
@@ -170,6 +176,11 @@ export function discoverLegacyPulse(options = {}) {
   const hasPreferences = existsSync(legacy.preferencesFile);
   const hasSettings = existsSync(legacy.settingsFile);
   const hasDataDir = existsSync(legacy.dataDir);
+  const hasUsageDir = existsSync(legacy.usageDir);
+  const hasHistoryDir = existsSync(legacy.historyDir);
+  const hasInsightsDir = existsSync(legacy.insightsDir);
+  const hasPricingCatalog = existsSync(legacy.pricingCatalogFile);
+  const hasQuotaSnapshots = existsSync(legacy.quotaSnapshotsFile);
   const hasWallpaper = existsSync(legacy.wallpaperFile);
   const hasPluginInstall = existsSync(legacy.pluginInstallDir);
   return {
@@ -179,6 +190,11 @@ export function discoverLegacyPulse(options = {}) {
       preferences: hasPreferences,
       settings: hasSettings,
       dataDir: hasDataDir,
+      usageDir: hasUsageDir,
+      historyDir: hasHistoryDir,
+      insightsDir: hasInsightsDir,
+      pricingCatalog: hasPricingCatalog,
+      quotaSnapshots: hasQuotaSnapshots,
       wallpaper: hasWallpaper,
       pluginInstall: hasPluginInstall,
     },

@@ -183,7 +183,7 @@ export const PREFERENCE_DEFS = Object.freeze({
   cacheChipMode: { group: 'bar', section: 'chips', default: 'tokens', portable: true, validate: (v) => assertEnum(v, CACHE_CHIP_MODES, 'cacheChipMode') },
   quotaDisplay: { group: 'bar', section: 'chips', default: 'weekly', portable: true, validate: (v) => assertEnum(v, QUOTA_DISPLAY_MODES, 'quotaDisplay') },
   speedStyle: { group: 'bar', section: 'chips', default: 'minimal', portable: true, validate: (v) => assertEnum(v, SPEED_STYLES, 'speedStyle') },
-  inlineCacheHit: { group: 'bar', section: 'colors', default: true, portable: true, validate: (v) => assertBoolean(v, 'inlineCacheHit') },
+  inlineCacheHit: { group: 'bar', section: 'colors', default: false, portable: true, validate: (v) => assertBoolean(v, 'inlineCacheHit') },
   cacheHitTone: { group: 'bar', section: 'colors', default: 'accent', portable: true, validate: (v) => assertEnum(v, CACHE_HIT_TONES, 'cacheHitTone') },
   cacheHitTiers: { group: 'bar', section: 'colors', default: true, portable: true, validate: (v) => assertBoolean(v, 'cacheHitTiers') },
   barColors: { group: 'bar', section: 'colors', default: Object.freeze({}), portable: true, validate: validateBarColors },
@@ -192,7 +192,7 @@ export const PREFERENCE_DEFS = Object.freeze({
   barGithub: { group: 'bar', section: 'extras', default: false, portable: true, validate: (v) => assertBoolean(v, 'barGithub') },
 
   // 3) usage (用量与费用)
-  defaultRange: { group: 'usage', section: 'stats', default: '7d', portable: true, validate: (v) => assertEnum(v, USAGE_TIME_RANGES, 'defaultRange') },
+  defaultRange: { group: 'usage', section: 'stats', default: 'cycle', portable: true, validate: (v) => assertEnum(v, USAGE_TIME_RANGES, 'defaultRange') },
   usageScope: { group: 'usage', section: 'stats', default: 'local', portable: true, validate: (v) => assertEnum(v, USAGE_SCOPES, 'usageScope') },
   tokenUnit: { group: 'usage', section: 'stats', default: 'short', portable: true, validate: (v) => assertEnum(v, TOKEN_UNITS, 'tokenUnit') },
   maskProjectNames: { group: 'usage', section: 'stats', default: false, portable: true, validate: (v) => assertBoolean(v, 'maskProjectNames') },
@@ -361,6 +361,9 @@ export function mapLegacyPreferences(legacyObj) {
     } catch {
       skipped.push(key);
     }
+  }
+  if (!Object.hasOwn(mapped, 'cacheChipMode') && typeof mapped.inlineCacheHit === 'boolean') {
+    mapped.cacheChipMode = mapped.inlineCacheHit ? 'both' : 'tokens';
   }
   return { mapped, skipped };
 }

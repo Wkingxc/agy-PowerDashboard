@@ -114,6 +114,8 @@ test('paths: cross-platform path resolution and legacy antigravity-pulse discove
   assert.equal(win.pluginId, 'agy-powerdashboard');
   assert.ok(win.preferencesFile.includes('AGYPowerDashboard'));
   assert.ok(win.dataDir.includes('agy-powerdashboard'));
+  assert.ok(win.pluginsDir.endsWith(join('.gemini', 'config', 'plugins')));
+  assert.ok(win.pluginInstallDir.endsWith(join('.gemini', 'config', 'plugins', 'agy-powerdashboard')));
 
   const mac = platformPaths({ platform: 'darwin', home: '/Users/tester', env: {} });
   assert.ok(mac.log.includes('Library'));
@@ -129,6 +131,12 @@ test('paths: cross-platform path resolution and legacy antigravity-pulse discove
   });
   assert.equal(legacy.pluginId, 'antigravity-pulse');
   assert.ok(legacy.preferencesFile.includes('AntigravityPulse'));
+  assert.ok(legacy.pluginInstallDir.endsWith(join('.gemini', 'config', 'plugins', 'antigravity-pulse')));
+  assert.ok(legacy.usageDir.endsWith('usage-v1'));
+  assert.ok(legacy.historyDir.endsWith('history-v1'));
+  assert.ok(legacy.insightsDir.endsWith('insights-cache-v1'));
+  assert.ok(legacy.pricingCatalogFile.endsWith('pricing-catalog-v1.json'));
+  assert.ok(legacy.quotaSnapshotsFile.endsWith('quota-snapshots-v1.json'));
 
   const discovered = discoverLegacyPulse({
     platform: 'win32',
@@ -136,6 +144,8 @@ test('paths: cross-platform path resolution and legacy antigravity-pulse discove
     env: { LOCALAPPDATA: 'Z:\\nonexistent-test-home\\Local' },
   });
   assert.equal(discovered.found, false);
+  assert.equal(discovered.artifacts.usageDir, false);
+  assert.equal(discovered.artifacts.historyDir, false);
 
   const exes = agentExecutables({ platform: 'win32', home: 'C:\\Users\\Tester', env: {} });
   assert.ok(exes.some((p) => p.endsWith('language_server.exe')));
@@ -150,6 +160,8 @@ test('preferences-schema: fork defaults, validation, diffing, portable export/im
   assert.equal(defaults.quotaDisplay, 'weekly');
   assert.equal(defaults.contextChipMode, 'label');
   assert.equal(defaults.cacheChipMode, 'tokens');
+  assert.equal(defaults.inlineCacheHit, false);
+  assert.equal(defaults.defaultRange, 'cycle');
   assert.equal(defaults.autoCheckUpdates, false);
   assert.equal(defaults.accountSwitcher, false);
   assert.equal(defaults.hostMenuPatchDesired, false);
@@ -204,17 +216,19 @@ test('preferences-schema: fork defaults, validation, diffing, portable export/im
     /Non-portable/,
   );
 
-  // Legacy antigravity-pulse mapping
+  // Legacy antigravity-pulse mapping (including cacheChipMode derivation from inlineCacheHit)
   const legacyResult = mapLegacyPreferences({
     schema: 1,
     language: 'en',
     quotaDisplay: 'weekly',
+    inlineCacheHit: true,
     barOrder: ['quota', 'speed', 'context', 'cache'],
     barColors: { speed: '#0f0' },
     obsoleteLegacyFlag: true,
     revision: 123,
   });
   assert.equal(legacyResult.mapped.language, 'en');
+  assert.equal(legacyResult.mapped.cacheChipMode, 'both');
   assert.equal(legacyResult.mapped.barColors.speed, '#00ff00');
   assert.deepEqual(legacyResult.skipped, ['obsoleteLegacyFlag']);
 });
@@ -282,6 +296,18 @@ test('api-contract: all 14 routes, loopback check, and payload builders', () => 
     assert.equal(validatePayloadShape(payload, ['ok']).valid, true);
     assert.equal(payload.ok, true);
   }
+
+  const overview = buildOverviewPayload({ range: 'cycle', integrity: { coverage: 1 }, heatmap: [], topActivity: { skills: ['a'], tools: [], commands: [] } });
+  assert.equal(overview.range, 'cycle');
+  assert.deepEqual(overview.topActivity.skills, ['a']);
+  assert.equal(overview.integrity.coverage, 1);
+
+  const migrated = buildMigratePayload({ legacyFound: true, dataCopied: { usageFiles: 12, historyFiles: 4, pricingCatalog: true } });
+  assert.equal(migrated.dataCopied.usageFiles, 12);
+  assert.equal(migrated.dataCopied.pricingCatalog, true);
+
+  const dubiasManual = buildDubiasPayload({ enabled: true, manualFallback: { challenges: [{ prompt: 'p1' }] } });
+  assert.equal(dubiasManual.manualFallback.challenges.length, 1);
 
   // Disabled accounts switcher must never return accounts
   const acct = buildAccountsPayload({ enabled: false, accounts: [{ id: 'a1' }] });

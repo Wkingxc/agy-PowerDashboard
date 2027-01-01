@@ -114,7 +114,18 @@ export const SEG_COLOR_KEYS = Object.freeze([
   'seg-other',
 ]);
 
-export const USAGE_TIME_RANGES = Object.freeze(['24h', '7d', '30d', '90d', 'all']);
+export const USAGE_TIME_RANGES = Object.freeze([
+  'cycle',
+  'today',
+  '24h',
+  'week',
+  '7d',
+  'month',
+  '30d',
+  '90d',
+  'all',
+  'custom',
+]);
 export const USAGE_SCOPES = Object.freeze(['local', 'account']);
 export const TOKEN_UNITS = Object.freeze(['short', 'zh', 'exact']);
 export const CURRENCIES = Object.freeze(['USD', 'CNY']);
@@ -124,18 +135,26 @@ export const PRICING_TIERS = Object.freeze(['standard', 'fast', 'ultrafast', 'ba
 export const INLINE_LAYOUT_TIERS = Object.freeze([
   'full',
   'compact',
+  'dense',
   'icons-only',
   'minimal-icon',
 ]);
 
-export const INLINE_LAYOUT_HYSTERESIS_PX = 16;
-export const INLINE_LAYOUT_MIN_GAP_PX = 12;
+export const INLINE_LAYOUT_HYSTERESIS_PX = 10;
+export const INLINE_LAYOUT_MIN_GAP_PX = 16;
 
 export const DUBIAS_DECISIONS = Object.freeze([
   'scored',
   'partial',
   'unscorable',
   'not_model',
+]);
+
+export const DUBIAS_ACTIONS = Object.freeze([
+  'start',
+  'stop',
+  'manual-challenges',
+  'manual-score',
 ]);
 
 export const SECURITY_CSP_DIRECTIVES = Object.freeze([

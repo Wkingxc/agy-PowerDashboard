@@ -33,7 +33,7 @@ export const API_META = Object.freeze({
   [API_ROUTES.SESSION_AUDIT]: { methods: ['GET'], description: 'Per-session context composition and turn-by-turn breakdown' },
   [API_ROUTES.REQUEST_LOGS]: { methods: ['GET'], description: 'Paginated request log table with filters and cost estimates' },
   [API_ROUTES.PRICING]: { methods: ['GET', 'POST', 'PUT', 'DELETE'], description: 'Official pricing catalog, refresh trigger, and custom overrides' },
-  [API_ROUTES.DUBIAS]: { methods: ['GET', 'POST'], description: 'Dubias model fingerprint detection status, start/stop job, and scored results' },
+  [API_ROUTES.DUBIAS]: { methods: ['GET', 'POST'], description: 'Dubias model fingerprint detection status, start/stop/manual-challenges/manual-score actions, and scored results' },
   [API_ROUTES.PREFERENCES]: { methods: ['GET', 'POST', 'PUT'], description: 'Read, patch, reset, export, or import durable preferences' },
   [API_ROUTES.ACCOUNTS]: { methods: ['GET', 'POST'], description: 'Opt-in local manual account switcher (disabled by default)' },
   [API_ROUTES.NATIVE_I18N]: { methods: ['GET', 'POST'], description: 'Host native Chinese / UI localization / menu patch status and actions' },
@@ -88,12 +88,15 @@ export function buildMetricsPayload({
 }
 
 export function buildOverviewPayload({
-  range = '7d',
+  range = 'cycle',
   scope = 'local',
   totals = { requests: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, estimatedCostUsd: 0, savedCostUsd: 0, cacheHitRate: null },
   daily = [],
+  heatmap = [],
   byModel = [],
   byProject = [],
+  topActivity = { skills: [], tools: [], commands: [] },
+  integrity = null,
   quotaStrip = null,
 } = {}) {
   const safeRange = USAGE_TIME_RANGES.includes(range) ? range : '7d';
@@ -103,8 +106,17 @@ export function buildOverviewPayload({
     scope,
     totals,
     daily: Array.isArray(daily) ? daily : [],
+    heatmap: Array.isArray(heatmap) ? heatmap : [],
     byModel: Array.isArray(byModel) ? byModel : [],
     byProject: Array.isArray(byProject) ? byProject : [],
+    topActivity: topActivity && typeof topActivity === 'object'
+      ? {
+          skills: Array.isArray(topActivity.skills) ? topActivity.skills : [],
+          tools: Array.isArray(topActivity.tools) ? topActivity.tools : [],
+          commands: Array.isArray(topActivity.commands) ? topActivity.commands : [],
+        }
+      : { skills: [], tools: [], commands: [] },
+    integrity,
     quotaStrip,
   };
 }
@@ -188,6 +200,7 @@ export function buildDubiasPayload({
   target = null,
   job = null,
   bank = { loaded: false, date: null, modelCount: 0 },
+  manualFallback = null,
 } = {}) {
   if (job?.result?.decision && !DUBIAS_DECISIONS.includes(job.result.decision)) {
     throw new Error(`Invalid Dubias decision: ${job.result.decision}`);
@@ -198,6 +211,7 @@ export function buildDubiasPayload({
     target,
     job,
     bank,
+    manualFallback,
   };
 }
 
@@ -271,6 +285,14 @@ export function buildMigratePayload({
   importedKeys = [],
   skippedKeys = [],
   wallpaperCopied = false,
+  dataCopied = {
+    usageFiles: 0,
+    historyFiles: 0,
+    insightsFiles: 0,
+    pricingCatalog: false,
+    quotaSnapshots: false,
+    settings: false,
+  },
 } = {}) {
   return {
     ok: true,
@@ -280,6 +302,14 @@ export function buildMigratePayload({
     importedKeys: Array.isArray(importedKeys) ? importedKeys : [],
     skippedKeys: Array.isArray(skippedKeys) ? skippedKeys : [],
     wallpaperCopied: Boolean(wallpaperCopied),
+    dataCopied: {
+      usageFiles: Number(dataCopied?.usageFiles) || 0,
+      historyFiles: Number(dataCopied?.historyFiles) || 0,
+      insightsFiles: Number(dataCopied?.insightsFiles) || 0,
+      pricingCatalog: Boolean(dataCopied?.pricingCatalog),
+      quotaSnapshots: Boolean(dataCopied?.quotaSnapshots),
+      settings: Boolean(dataCopied?.settings),
+    },
   };
 }
 
