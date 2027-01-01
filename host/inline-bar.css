@@ -1583,6 +1583,74 @@ dl.stats-grid strong {
   border-top: 1px solid var(--apd-separator);
 }
 
+/* Per-turn Reply Footer Detail Popover (verbatim agy-context-dashboard) */
+.turn-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 2147483000;
+  width: 248px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--apd-card);
+  box-shadow: 0 8px 24px var(--apd-shadow);
+  border: 1px solid var(--apd-border);
+  color: var(--apd-foreground);
+  font-size: 11.5px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+}
+.turn-popover[hidden] { display: none !important; }
+.turn-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 7px;
+  margin-bottom: 7px;
+  border-bottom: 1px solid var(--apd-separator);
+}
+.turn-pop-title { font-weight: 600; color: var(--apd-foreground); white-space: nowrap; }
+.turn-pop-head-right { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.turn-pop-time { font-size: 10.5px; color: var(--apd-muted); white-space: nowrap; }
+.turn-pop-status {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--apd-danger) 16%, transparent);
+  color: var(--apd-danger);
+}
+.turn-pop-sections { display: flex; flex-direction: column; gap: 8px; }
+.turn-pop-section { display: flex; flex-direction: column; gap: 4px; }
+.turn-pop-section + .turn-pop-section { padding-top: 8px; border-top: 1px solid var(--apd-separator); }
+.turn-pop-group { display: flex; flex-direction: column; gap: 2px; }
+.turn-pop-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.turn-pop-label { color: var(--apd-muted); flex: none; white-space: nowrap; }
+.turn-pop-val { font-weight: 600; color: var(--apd-foreground); text-align: right; white-space: nowrap; }
+.turn-pop-val.is-regular { font-weight: 500; }
+.turn-pop-subrows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 1px 0 2px 3px;
+  padding-left: 9px;
+  border-left: 1.5px solid var(--apd-separator);
+}
+.turn-pop-subrow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--apd-muted);
+}
+.turn-pop-subval { color: var(--apd-label, var(--apd-muted)); text-align: right; white-space: nowrap; }
+
 @media (prefers-reduced-motion: reduce) {
   .bar,
   .chip,

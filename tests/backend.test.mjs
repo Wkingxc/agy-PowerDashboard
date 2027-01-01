@@ -85,7 +85,7 @@ function createMockLsClient() {
   };
 }
 
-test('HTTP server: all 14 API_ROUTES, loopback 403 rejection, CSP headers, and classic-script UI bundling', async () => {
+test('HTTP server: all 13 API_ROUTES, loopback 403 rejection, CSP headers, and classic-script UI bundling', async () => {
   const tmp = await createTempEnv();
   const uiDir = join(tmp.root, 'ui');
   await mkdir(join(uiDir, 'styles'), { recursive: true });
@@ -150,10 +150,10 @@ test('/api/preferences: patch, resetGroup, resetAll, portable export/import', as
     const patchRes = await httpCall(port, {
       method: 'POST',
       path: API_ROUTES.PREFERENCES,
-      body: { currency: 'CNY', fxRate: 7.3, language: 'en' },
+      body: { defaultRange: '30d', tokenUnit: 'zh', language: 'en' },
     });
     assert.equal(patchRes.status, 200);
-    assert.equal(patchRes.json.preferences.currency, 'CNY');
+    assert.equal(patchRes.json.preferences.defaultRange, '30d');
     assert.equal(patchRes.json.modifiedCount, 3);
 
     // Export portable
@@ -163,7 +163,7 @@ test('/api/preferences: patch, resetGroup, resetAll, portable export/import', as
       body: { action: 'export' },
     });
     assert.equal(expRes.status, 200);
-    assert.equal(expRes.json.export.preferences.currency, 'CNY');
+    assert.equal(expRes.json.export.preferences.defaultRange, '30d');
     assert.equal(expRes.json.export.preferences.accountSwitcher, undefined);
 
     // Reset usage group
@@ -173,7 +173,7 @@ test('/api/preferences: patch, resetGroup, resetAll, portable export/import', as
       body: { action: 'resetGroup', group: 'usage' },
     });
     assert.equal(resetRes.status, 200);
-    assert.equal(resetRes.json.preferences.currency, 'USD');
+    assert.equal(resetRes.json.preferences.defaultRange, '7d');
     assert.equal(resetRes.json.preferences.language, 'en');
 
     // Import portable back
@@ -183,7 +183,7 @@ test('/api/preferences: patch, resetGroup, resetAll, portable export/import', as
       body: { action: 'import', payload: expRes.json.export },
     });
     assert.equal(impRes.status, 200);
-    assert.equal(impRes.json.preferences.currency, 'CNY');
+    assert.equal(impRes.json.preferences.defaultRange, '30d');
 
     // Reset all
     const allRes = await httpCall(port, {
@@ -364,7 +364,6 @@ test('/api/migrate + telemetry aggregator: migrates synthetic antigravity-pulse 
     assert.equal(mig.json.dataCopied.usageFiles, 1);
     assert.equal(mig.json.dataCopied.historyFiles, 1);
     assert.equal(mig.json.dataCopied.insightsFiles, 1);
-    assert.equal(mig.json.dataCopied.pricingCatalog, true);
     assert.equal(mig.json.dataCopied.quotaSnapshots, true);
     assert.equal(mig.json.dataCopied.settings, true);
     assert.ok(mig.json.importedKeys.includes('cacheChipMode'));
@@ -386,14 +385,23 @@ test('/api/migrate + telemetry aggregator: migrates synthetic antigravity-pulse 
     const mig2 = await httpCall(port, { method: 'POST', path: API_ROUTES.MIGRATE, body: {} });
     assert.equal(mig2.json.migrated, true);
 
-    // Verify aggregator reads migrated ledger cleanly (7d daily heatmap cells)
+    // Verify aggregator reads migrated ledger cleanly across all 4 cohesive heatmap ranges
     const ov = await httpCall(port, { path: `${API_ROUTES.OVERVIEW}?range=7d` });
     assert.equal(ov.status, 200);
     assert.equal(ov.json.totals.requests, 2);
     assert.equal(ov.json.heatmap.length, 7);
-    assert.equal(ov.json.heatmap[0].kind, 'day-bar');
+    assert.equal(ov.json.heatmap[0].kind, 'day-tile');
     assert.equal(typeof ov.json.heatmap[0].tokens, 'number');
     assert.equal(ov.json.topActivity.skills[0].name, 'refactor');
+
+    const ov30 = await httpCall(port, { path: `${API_ROUTES.OVERVIEW}?range=30d` });
+    assert.equal(ov30.json.heatmap.length, 30);
+    assert.equal(ov30.json.heatmap[0].kind, 'day-strip');
+
+    const ovAll = await httpCall(port, { path: `${API_ROUTES.OVERVIEW}?range=all` });
+    assert.ok(ovAll.json.heatmap.length >= 176);
+    assert.equal(ovAll.json.heatmap[0].kind, 'calendar-day');
+    assert.ok(ovAll.json.heatmap[0].month >= 1 && ovAll.json.heatmap[0].month <= 12);
 
     // Verify cache-drop anomaly detection in /api/request-logs
     const logs = await httpCall(port, { path: `${API_ROUTES.REQUEST_LOGS}?anomalyOnly=1` });

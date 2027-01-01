@@ -3,7 +3,6 @@ import {
   DUBIAS_DECISIONS,
   PLUGIN_ID,
   PLUGIN_VERSION,
-  PRICING_TIERS,
   USAGE_TIME_RANGES,
 } from './constants.mjs';
 
@@ -13,7 +12,6 @@ export const API_ROUTES = Object.freeze({
   SESSIONS: '/api/sessions',
   SESSION_AUDIT: '/api/session-audit',
   REQUEST_LOGS: '/api/request-logs',
-  PRICING: '/api/pricing',
   DUBIAS: '/api/dubias',
   PREFERENCES: '/api/preferences',
   ACCOUNTS: '/api/accounts',
@@ -28,12 +26,11 @@ export const API_ROUTE_LIST = Object.freeze(Object.values(API_ROUTES));
 
 export const API_META = Object.freeze({
   [API_ROUTES.METRICS]: { methods: ['GET'], description: 'Live telemetry snapshot for inline bar & header' },
-  [API_ROUTES.OVERVIEW]: { methods: ['GET'], description: 'Aggregated usage overview, daily heatmap, project & model breakdown' },
+  [API_ROUTES.OVERVIEW]: { methods: ['GET'], description: 'Aggregated usage overview, daily heatmap, session & model breakdown' },
   [API_ROUTES.SESSIONS]: { methods: ['GET'], description: 'Session list and live session summaries' },
   [API_ROUTES.SESSION_AUDIT]: { methods: ['GET'], description: 'Per-session context composition and turn-by-turn breakdown' },
-  [API_ROUTES.REQUEST_LOGS]: { methods: ['GET'], description: 'Paginated request log table with filters and cost estimates' },
-  [API_ROUTES.PRICING]: { methods: ['GET', 'POST', 'PUT', 'DELETE'], description: 'Official pricing catalog, refresh trigger, and custom overrides' },
-  [API_ROUTES.DUBIAS]: { methods: ['GET', 'POST'], description: 'Dubias model fingerprint detection status, start/stop/manual-challenges/manual-score actions, and scored results' },
+  [API_ROUTES.REQUEST_LOGS]: { methods: ['GET'], description: 'Paginated request log table with filters and cache-drop detection' },
+  [API_ROUTES.DUBIAS]: { methods: ['GET', 'POST'], description: 'Dubias multi-model fingerprint detection status, available models, start/stop/manual-challenges/manual-score actions, and history' },
   [API_ROUTES.PREFERENCES]: { methods: ['GET', 'POST', 'PUT'], description: 'Read, patch, reset, export, or import durable preferences' },
   [API_ROUTES.ACCOUNTS]: { methods: ['GET', 'POST'], description: 'Opt-in local manual account switcher (disabled by default)' },
   [API_ROUTES.NATIVE_I18N]: { methods: ['GET', 'POST'], description: 'Host native Chinese / UI localization / menu patch status and actions' },
@@ -88,9 +85,9 @@ export function buildMetricsPayload({
 }
 
 export function buildOverviewPayload({
-  range = 'cycle',
+  range = '7d',
   scope = 'local',
-  totals = { requests: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, estimatedCostUsd: 0, savedCostUsd: 0, cacheHitRate: null },
+  totals = { requests: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, uncachedTokens: 0, cacheHitRate: null },
   daily = [],
   heatmap = [],
   byModel = [],
@@ -170,35 +167,12 @@ export function buildRequestLogsPayload({
   };
 }
 
-export function buildPricingPayload({
-  checkedAt = 0,
-  contextLimit = 200000,
-  basis = 'custom',
-  currency = 'USD',
-  fxRate = 7.2,
-  tiers = PRICING_TIERS,
-  official = {},
-  overrides = {},
-  stale = false,
-} = {}) {
-  return {
-    ok: true,
-    checkedAt,
-    contextLimit,
-    basis,
-    currency,
-    fxRate,
-    tiers: [...tiers],
-    official,
-    overrides,
-    stale: Boolean(stale),
-  };
-}
-
 export function buildDubiasPayload({
   enabled = true,
   target = null,
+  models = [],
   job = null,
+  history = [],
   bank = { loaded: false, date: null, modelCount: 0 },
   manualFallback = null,
 } = {}) {
@@ -209,7 +183,9 @@ export function buildDubiasPayload({
     ok: true,
     enabled: Boolean(enabled),
     target,
+    models: Array.isArray(models) ? models : [],
     job,
+    history: Array.isArray(history) ? history : [],
     bank,
     manualFallback,
   };
@@ -289,7 +265,6 @@ export function buildMigratePayload({
     usageFiles: 0,
     historyFiles: 0,
     insightsFiles: 0,
-    pricingCatalog: false,
     quotaSnapshots: false,
     settings: false,
   },
@@ -306,7 +281,6 @@ export function buildMigratePayload({
       usageFiles: Number(dataCopied?.usageFiles) || 0,
       historyFiles: Number(dataCopied?.historyFiles) || 0,
       insightsFiles: Number(dataCopied?.insightsFiles) || 0,
-      pricingCatalog: Boolean(dataCopied?.pricingCatalog),
       quotaSnapshots: Boolean(dataCopied?.quotaSnapshots),
       settings: Boolean(dataCopied?.settings),
     },

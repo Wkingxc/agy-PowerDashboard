@@ -138,9 +138,13 @@
           APD.api.getOverview({ range: st.range }).catch(function () { return null; }),
         ]);
         APD.state.set({ metrics: met || st.metrics, overview: ov || st.overview });
-      } else if (tab === 'prices') {
-        const pr = await APD.api.getPricing().catch(function () { return null; });
-        if (pr) APD.state.set({ pricing: pr });
+      } else if (tab === 'fingerprint') {
+        const [d, met] = await Promise.all([
+          APD.api.getDubias().catch(function () { return null; }),
+          APD.api.getMetrics().catch(function () { return null; }),
+        ]);
+        APD.state.set({ dubias: d || st.dubias, metrics: met || st.metrics });
+        if (d) scheduleDubiasPoll(d);
       } else if (tab === 'settings') {
         await loadSettingsGroupData(st.settingsGroup);
       }
@@ -150,13 +154,7 @@
   }
 
   async function loadSettingsGroupData(group) {
-    if (group === 'model') {
-      const d = await APD.api.getDubias().catch(function () { return null; });
-      if (d) {
-        APD.state.set({ dubias: d });
-        scheduleDubiasPoll(d);
-      }
-    } else if (group === 'accounts') {
+    if (group === 'accounts') {
       const acc = await APD.api.getAccounts().catch(function () { return null; });
       if (acc) APD.state.set({ accounts: acc });
     } else if (group === 'system') {
@@ -181,7 +179,7 @@
     if (dubiasPayload && dubiasPayload.job && dubiasPayload.job.busy) {
       dubiasPollTimer = setTimeout(async function () {
         const st = APD.state.get();
-        if (st.tab !== 'settings' || st.settingsGroup !== 'model') return;
+        if (st.tab !== 'fingerprint') return;
         const next = await APD.api.getDubias().catch(function () { return null; });
         if (next) {
           APD.state.set({ dubias: next });
@@ -269,7 +267,7 @@
 
     // Click delegation
     content.addEventListener('click', async function (e) {
-      const el = e.target.closest('[data-ov-heat],[data-sess-pick],[data-ctx-mode],[data-audit-tab],[data-req-row],[data-req-close],[data-req-page],[data-quota-as],[data-quota-time],[data-quota-refresh],[data-price-tier],[data-price-ctx],[data-price-refresh],[data-price-edit],[data-price-cancel],[data-price-save],[data-price-reset],[data-settings-group],[data-settings-modified],[data-clear-settings],[data-reset-group-ask],[data-reset-group-cancel],[data-reset-group-confirm],[data-pref-reset],[data-pref-chip],[data-chip-move],[data-wp-clear],[data-dubias-action],[data-dubias-manual-gen],[data-dubias-manual-score],[data-copy-text],[data-account-switch],[data-debug-relaunch],[data-run-migrate],[data-portable-copy],[data-portable-import]');
+      const el = e.target.closest('[data-ov-heat],[data-sess-pick],[data-ctx-mode],[data-audit-tab],[data-req-row],[data-req-close],[data-req-page],[data-quota-as],[data-quota-time],[data-quota-refresh],[data-settings-group],[data-settings-modified],[data-clear-settings],[data-reset-group-ask],[data-reset-group-cancel],[data-reset-group-confirm],[data-pref-reset],[data-pref-chip],[data-chip-move],[data-wp-clear],[data-dubias-action],[data-dubias-pick],[data-dubias-manual-gen],[data-dubias-manual-score],[data-copy-text],[data-account-switch],[data-debug-relaunch],[data-run-migrate],[data-portable-copy],[data-portable-import]');
       if (!el) return;
       const st = APD.state.get();
 
@@ -299,46 +297,8 @@
         APD.state.set({ quotaTimeMode: el.getAttribute('data-quota-time') });
       } else if (el.hasAttribute('data-quota-refresh')) {
         loadTabData('quota');
-      } else if (el.hasAttribute('data-price-tier')) {
-        APD.state.set({ pricingTier: el.getAttribute('data-price-tier') });
-      } else if (el.hasAttribute('data-price-ctx')) {
-        APD.state.set({ pricingContext: el.getAttribute('data-price-ctx') });
-      } else if (el.hasAttribute('data-price-refresh')) {
-        try {
-          const pr = await APD.api.refreshPricing();
-          APD.state.set({ pricing: pr });
-          APD.state.showToast(APD.i18n.t('common.saved'));
-        } catch (err) { APD.state.showToast(err.message); }
-      } else if (el.hasAttribute('data-price-edit')) {
-        APD.state.set({ pricingEditing: true });
-      } else if (el.hasAttribute('data-price-cancel')) {
-        APD.state.set({ pricingEditing: false });
-      } else if (el.hasAttribute('data-price-save')) {
-        const form = document.getElementById('apd-pricing-form');
-        if (!form) return;
-        const overrides = {};
-        const tier = st.pricingTier || 'standard';
-        form.querySelectorAll('input[data-rate]').forEach(function (inp) {
-          const raw = inp.value.trim();
-          if (raw === '') return;
-          const num = Number(raw);
-          if (!Number.isFinite(num) || num < 0) return;
-          const model = inp.getAttribute('data-model');
-          const field = inp.getAttribute('data-field');
-          overrides[model] = overrides[model] || {};
-          overrides[model][field] = num;
-        });
-        try {
-          const pr = await APD.api.savePricingOverrides(tier, overrides);
-          APD.state.set({ pricing: pr, pricingEditing: false });
-          APD.state.showToast(APD.i18n.t('common.saved'));
-        } catch (err) { APD.state.showToast(err.message); }
-      } else if (el.hasAttribute('data-price-reset')) {
-        try {
-          const pr = await APD.api.resetPricingOverride(st.pricingTier || 'standard', el.getAttribute('data-price-reset'));
-          APD.state.set({ pricing: pr });
-          APD.state.showToast(APD.i18n.t('common.saved'));
-        } catch (err) { APD.state.showToast(err.message); }
+      } else if (el.hasAttribute('data-dubias-pick')) {
+        APD.state.set({ dubiasSelectedModel: el.getAttribute('data-dubias-pick') || '', dubiasCustomModel: '' });
       } else if (el.hasAttribute('data-settings-group')) {
         const grp = el.getAttribute('data-settings-group');
         APD.views.settings.setConfirmReset(false);
@@ -400,7 +360,19 @@
       } else if (el.hasAttribute('data-dubias-action')) {
         const action = el.getAttribute('data-dubias-action');
         try {
-          const res = await APD.api.postDubias({ action: action });
+          const body = { action: action };
+          if (action === 'start') {
+            const customId = (st.dubiasCustomModel || '').trim();
+            const pickedId = (st.dubiasSelectedModel || '').trim();
+            const targetModel = customId || pickedId;
+            if (targetModel) {
+              body.model = targetModel;
+              const list = (st.dubias && Array.isArray(st.dubias.models)) ? st.dubias.models : [];
+              const hit = list.find(function (m) { return m.id === targetModel; });
+              if (hit && hit.label) body.modelLabel = hit.label;
+            }
+          }
+          const res = await APD.api.postDubias(body);
           APD.state.set({ dubias: res });
           scheduleDubiasPoll(res);
         } catch (err) { APD.state.showToast(err.message); }
@@ -408,11 +380,15 @@
         try {
           const res = await APD.api.postDubias({ action: 'manual-challenges' });
           const chs = (res.manualFallback && res.manualFallback.challenges) || res.challenges || [];
-          APD.state.set({ dubiasManual: { challenges: chs, answers: ['', '', ''], result: null, error: null } });
+          APD.state.set({ dubiasManual: Object.assign({}, st.dubiasManual, { challenges: chs, answers: ['', '', ''], result: null, error: null }) });
         } catch (err) { APD.state.showToast(err.message); }
       } else if (el.hasAttribute('data-dubias-manual-score')) {
         try {
-          const res = await APD.api.postDubias({ action: 'manual-score', answers: st.dubiasManual.answers });
+          const body = { action: 'manual-score', answers: st.dubiasManual.answers };
+          if (st.dubiasManual.label && st.dubiasManual.label.trim()) {
+            body.modelLabel = st.dubiasManual.label.trim();
+          }
+          const res = await APD.api.postDubias(body);
           const scored = (res.job && res.job.result) || (res.manualFallback && res.manualFallback.result) || res.result || null;
           APD.state.set({
             dubias: res,
@@ -469,6 +445,8 @@
       if (target.hasAttribute('data-ov-range')) {
         APD.state.set({ range: target.value });
         loadTabData('overview');
+      } else if (target.hasAttribute('data-dubias-model')) {
+        APD.state.set({ dubiasSelectedModel: target.value || '', dubiasCustomModel: '' });
       } else if (target.hasAttribute('data-ov-from')) {
         APD.state.set({ customFrom: target.value });
         if (st.customTo) loadTabData('overview');
@@ -566,6 +544,10 @@
         const nextAns = st.dubiasManual.answers.slice();
         nextAns[idx] = target.value;
         st.dubiasManual.answers = nextAns;
+      } else if (target.hasAttribute('data-dubias-custom-model')) {
+        st.dubiasCustomModel = target.value;
+      } else if (target.hasAttribute('data-dubias-manual-label')) {
+        st.dubiasManual.label = target.value;
       }
     });
 

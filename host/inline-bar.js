@@ -37,7 +37,6 @@
     barColors: {},
     turnFooter: true,
     liveSessions: true,
-    estimatedCost: true,
     dubiasContextShortcut: false,
     sidebarDashboard: true,
   });
@@ -1599,6 +1598,20 @@
         frag.appendChild(tSec);
       }
 
+      if (prefs.dubiasContextShortcut) {
+        const fpRow = el('div', 'context-cache-row');
+        fpRow.appendChild(el('span', '', 'Model fingerprint'));
+        const fpBtn = el('button', 'context-pill context-compact-btn', 'Open Dubias →');
+        fpBtn.type = 'button';
+        fpBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          closeCard();
+          globalScope.__apdSidebarShell?.openPanel?.('fingerprint');
+        });
+        fpRow.appendChild(fpBtn);
+        frag.appendChild(fpRow);
+      }
+
       return frag;
     }
 
@@ -2058,13 +2071,340 @@
     scheduleLayout();
   }
 
+  // --- Per-turn Reply Footer & Turn Detail Popover (verbatim port of agy-context-dashboard) ---
+  const TURN_FOOTER_STYLE_ID = 'apd-turn-footer-style';
+  let turnPopEl = null;
+  let turnPopAnchor = null;
+  let turnPopPinned = false;
+  let turnPopOpenTimer = null;
+  let turnPopCloseTimer = null;
+
+  function formatTurnDuration(sec) {
+    if (typeof sec !== 'number' || !Number.isFinite(sec) || sec < 0) return '';
+    if (sec === 0) return '0s';
+    if (sec < 1) return `${Math.max(0.1, Math.round(sec * 10) / 10).toFixed(1)}s`;
+    const whole = Math.round(sec);
+    if (whole < 60) return `${whole}s`;
+    const h = Math.floor(whole / 3600);
+    const m = Math.floor((whole % 3600) / 60);
+    const s = whole % 60;
+    if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    return s > 0 ? `${m}m ${s}s` : `${m}m`;
+  }
+
+  function formatTurnCompletedAt(iso) {
+    if (typeof iso !== 'string' || !iso) return '';
+    const d = new Date(iso);
+    if (!Number.isFinite(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    const datePart = sameYear
+      ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+      : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    return `${datePart} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function ensureTurnPopover() {
+    if (turnPopEl || !shadowRoot) return turnPopEl;
+    turnPopEl = el('section', 'turn-popover');
+    turnPopEl.hidden = true;
+    turnPopEl.setAttribute('role', 'region');
+    turnPopEl.setAttribute('aria-label', 'Turn details');
+    turnPopEl.addEventListener('pointerenter', () => {
+      clearTimeout(turnPopCloseTimer);
+      turnPopCloseTimer = null;
+    });
+    turnPopEl.addEventListener('pointerleave', () => scheduleCloseTurnPopover());
+    shadowRoot.appendChild(turnPopEl);
+    return turnPopEl;
+  }
+
+  function hideTurnPopover() {
+    clearTimeout(turnPopOpenTimer);
+    turnPopOpenTimer = null;
+    clearTimeout(turnPopCloseTimer);
+    turnPopCloseTimer = null;
+    turnPopAnchor = null;
+    turnPopPinned = false;
+    if (turnPopEl) turnPopEl.hidden = true;
+  }
+
+  function scheduleCloseTurnPopover() {
+    clearTimeout(turnPopOpenTimer);
+    turnPopOpenTimer = null;
+    if (turnPopPinned) return;
+    clearTimeout(turnPopCloseTimer);
+    turnPopCloseTimer = setTimeout(() => {
+      turnPopCloseTimer = null;
+      if (turnPopPinned || turnPopEl?.matches?.(':hover') || turnPopAnchor?.matches?.(':hover')) return;
+      hideTurnPopover();
+    }, 140);
+  }
+
+  function positionTurnPopover() {
+    const pop = turnPopEl;
+    if (!pop || pop.hidden || !turnPopAnchor) return;
+    if (!turnPopAnchor.isConnected || !turnPopAnchor.getClientRects().length) {
+      hideTurnPopover();
+      return;
+    }
+    const rect = turnPopAnchor.getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > window.innerHeight) {
+      hideTurnPopover();
+      return;
+    }
+    const vw = window.innerWidth || 960;
+    const width = Math.min(252, Math.max(200, vw - 24));
+    pop.style.width = `${width}px`;
+    const left = Math.max(12, Math.min(vw - width - 12, rect.left));
+    pop.style.left = `${Math.round(left)}px`;
+    const height = pop.offsetHeight || 168;
+    const roomAbove = rect.top - 18;
+    const roomBelow = window.innerHeight - rect.bottom - 18;
+    const useAbove = height <= roomAbove || roomAbove >= roomBelow;
+    pop.style.maxHeight = `${Math.max(96, useAbove ? roomAbove : roomBelow)}px`;
+    pop.style.overflowY = 'auto';
+    pop.style.top = `${Math.max(12, Math.round(useAbove ? rect.top - Math.min(height, roomAbove) - 8 : rect.bottom + 8))}px`;
+  }
+
+  function renderTurnPopover(turn) {
+    const pop = ensureTurnPopover();
+    if (!pop || !turn || typeof turn !== 'object') return false;
+    const makeRow = (label, value, regular = false) => {
+      const row = el('div', 'turn-pop-row');
+      row.appendChild(el('span', 'turn-pop-label', label));
+      row.appendChild(el('span', regular ? 'turn-pop-val is-regular' : 'turn-pop-val', value));
+      return row;
+    };
+    const makeGroup = (label, value, subs) => {
+      if (!subs.length) return makeRow(label, value);
+      const group = el('div', 'turn-pop-group');
+      group.appendChild(makeRow(label, value));
+      const box = el('div', 'turn-pop-subrows');
+      for (const [sl, sv] of subs) {
+        const r = el('div', 'turn-pop-subrow');
+        r.appendChild(el('span', '', sl));
+        r.appendChild(el('span', 'turn-pop-subval', sv));
+        box.appendChild(r);
+      }
+      group.appendChild(box);
+      return group;
+    };
+
+    const execItems = [];
+    const durText = formatTurnDuration(turn.durationSeconds);
+    const durSubs = [];
+    if (typeof turn.modelSeconds === 'number' && Number.isFinite(turn.modelSeconds) && turn.modelSeconds > 0) {
+      durSubs.push(['Model', formatTurnDuration(turn.modelSeconds)]);
+    }
+    if (typeof turn.toolSeconds === 'number' && Number.isFinite(turn.toolSeconds) && turn.toolSeconds >= 0.05) {
+      durSubs.push(['Tools', formatTurnDuration(turn.toolSeconds)]);
+    }
+    if (typeof turn.otherSeconds === 'number' && Number.isFinite(turn.otherSeconds)
+      && typeof turn.durationSeconds === 'number' && turn.durationSeconds > 0
+      && turn.otherSeconds >= 10 && turn.otherSeconds >= turn.durationSeconds * 0.15) {
+      durSubs.push(['Other', formatTurnDuration(turn.otherSeconds)]);
+    }
+    if (durText || durSubs.length) execItems.push(makeGroup('Duration', durText || '—', durSubs));
+    if (Number.isSafeInteger(turn.requests) && turn.requests > 0) execItems.push(makeRow('Model calls', String(turn.requests), true));
+    if (Number.isSafeInteger(turn.toolCalls) && turn.toolCalls > 0) execItems.push(makeRow('Tool calls', String(turn.toolCalls), true));
+
+    const tokenItems = [];
+    if (Number.isSafeInteger(turn.inputTokens)) {
+      const inSubs = [];
+      if (turn.inputTokens > 0 && Number.isSafeInteger(turn.uncachedTokens) && Number.isSafeInteger(turn.cachedTokens)) {
+        inSubs.push(['New', formatCompact(turn.uncachedTokens)]);
+        if (Number.isSafeInteger(turn.cacheWriteTokens) && turn.cacheWriteTokens > 0) {
+          inSubs.push(['Cache write', formatCompact(turn.cacheWriteTokens)]);
+        }
+        inSubs.push(['Cached', `${formatCompact(turn.cachedTokens)} (${formatPctOne(turn.hitRate)})`]);
+      }
+      tokenItems.push(makeGroup('Input', formatCompact(turn.inputTokens), inSubs));
+    }
+    if (Number.isSafeInteger(turn.outputTokens)) {
+      const outSubs = [];
+      if (Number.isSafeInteger(turn.thinkingTokens) && turn.thinkingTokens > 0
+        && Number.isSafeInteger(turn.responseTokens) && turn.responseTokens + turn.thinkingTokens === turn.outputTokens) {
+        outSubs.push(['Reply', formatCompact(turn.responseTokens)], ['Thinking', formatCompact(turn.thinkingTokens)]);
+      }
+      tokenItems.push(makeGroup('Output', formatCompact(turn.outputTokens), outSubs));
+    }
+    if (!execItems.length && !tokenItems.length) return false;
+
+    pop.replaceChildren();
+    const titleText = Number.isSafeInteger(turn.turnIndex) && turn.turnIndex > 0 ? `Turn ${turn.turnIndex}` : '';
+    const completedText = formatTurnCompletedAt(turn.completedAt);
+    const normStatus = typeof turn.status === 'string' ? turn.status.toUpperCase() : '';
+    const statusLabel = /ERROR|FAILED/.test(normStatus) ? 'Error' : (/CANCELLED|CANCELED/.test(normStatus) ? 'Interrupted' : '');
+    if (titleText || completedText || statusLabel) {
+      const head = el('div', 'turn-pop-head');
+      head.appendChild(el('span', 'turn-pop-title', titleText || completedText));
+      const right = el('span', 'turn-pop-head-right');
+      if (titleText && completedText) right.appendChild(el('span', 'turn-pop-time', completedText));
+      if (statusLabel) right.appendChild(el('span', 'turn-pop-status', statusLabel));
+      if (right.childNodes.length) head.appendChild(right);
+      pop.appendChild(head);
+    }
+    const sections = el('div', 'turn-pop-sections');
+    for (const items of [execItems, tokenItems]) {
+      if (!items.length) continue;
+      const sec = el('div', 'turn-pop-section');
+      for (const item of items) sec.appendChild(item);
+      sections.appendChild(sec);
+    }
+    pop.appendChild(sections);
+    return true;
+  }
+
+  function openTurnPopover(footerEl, pin = false) {
+    if (disposed || !shadowRoot || !footerEl?.isConnected) return;
+    const turn = footerEl._apdTurn;
+    if (!turn) return;
+    clearTimeout(turnPopCloseTimer);
+    turnPopCloseTimer = null;
+    clearTimeout(turnPopOpenTimer);
+    turnPopOpenTimer = null;
+    const pop = ensureTurnPopover();
+    if (!pop) return;
+    const reveal = () => {
+      if (disposed || !footerEl.isConnected) return;
+      if (!renderTurnPopover(footerEl._apdTurn)) return;
+      turnPopAnchor = footerEl;
+      if (pin) turnPopPinned = true;
+      pop.hidden = false;
+      positionTurnPopover();
+    };
+    if (pin || !pop.hidden) reveal();
+    else {
+      turnPopOpenTimer = setTimeout(() => {
+        turnPopOpenTimer = null;
+        if (footerEl.matches(':hover')) reveal();
+      }, 140);
+    }
+  }
+
+  function toggleTurnPopoverPin(footerEl) {
+    if (turnPopPinned && turnPopAnchor === footerEl && turnPopEl && !turnPopEl.hidden) {
+      hideTurnPopover();
+      return;
+    }
+    turnPopPinned = true;
+    openTurnPopover(footerEl, true);
+  }
+
+  function clearTurnFooters() {
+    hideTurnPopover();
+    for (const node of document.querySelectorAll(`[${FOOTER_ATTR}]`)) node.remove();
+  }
+
+  function formatTurnFooter(turn) {
+    if (!turn || typeof turn !== 'object') return '';
+    const parts = [];
+    if (turn.model) parts.push(turn.multiModel ? `${turn.model} +` : turn.model);
+    if (Number.isSafeInteger(turn.inputTokens)) parts.push(`In ${formatCompact(turn.inputTokens)}`);
+    if (Number.isSafeInteger(turn.outputTokens)) parts.push(`Out ${formatCompact(turn.outputTokens)}`);
+    if (typeof turn.hitRate === 'number' && Number.isFinite(turn.hitRate)) parts.push(`Cache ${formatPctOne(turn.hitRate)}`);
+    if (typeof turn.tps === 'number' && Number.isFinite(turn.tps)) parts.push(`Avg ${Math.round(turn.tps)} tok/s`);
+    const dur = formatTurnDuration(turn.durationSeconds);
+    if (dur) parts.push(`Took ${dur}`);
+    return parts.join(' · ');
+  }
+
+  function upsertTurnFooter(toolbar, textValue, turn) {
+    if (!toolbar || !textValue) return;
+    let footerEl = toolbar.querySelector(`:scope > [${FOOTER_ATTR}]`);
+    let textEl;
+    let btn;
+    if (!footerEl) {
+      footerEl = document.createElement('div');
+      footerEl.className = 'apd-turn-footer';
+      footerEl.setAttribute(FOOTER_ATTR, 'true');
+      footerEl.setAttribute('data-ag-i18n-ignore', 'true');
+      footerEl.setAttribute('translate', 'no');
+      textEl = document.createElement('span');
+      textEl.className = 'apd-turn-footer-text';
+      textEl.addEventListener('pointerenter', () => openTurnPopover(footerEl, false));
+      textEl.addEventListener('pointerleave', () => scheduleCloseTurnPopover());
+      textEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleTurnPopoverPin(footerEl);
+      });
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'apd-turn-footer-settings';
+      btn.setAttribute('aria-label', 'Per-turn reply footer settings');
+      btn.setAttribute('title', 'Per-turn reply footer settings');
+      btn.appendChild(svgEl('svg', { viewBox: '0 0 16 16', width: 11, height: 11, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, [
+        svgEl('circle', { cx: 8, cy: 8, r: 2.3 }),
+        svgEl('path', { d: 'M13.3 8a5.3 5.3 0 0 0-.1-.9l1.4-1.1-1.3-2.2-1.7.6a5.4 5.4 0 0 0-1.5-.9L9.7 2H6.3l-.4 1.5a5.4 5.4 0 0 0-1.5.9l-1.7-.6L1.4 6l1.4 1.1a5.3 5.3 0 0 0 0 1.8L1.4 10l1.3 2.2 1.7-.6c.5.4 1 .7 1.5.9l.4 1.5h3.4l.4-1.5c.5-.2 1-.5 1.5-.9l1.7.6 1.3-2.2-1.4-1.1c.1-.3.1-.6.1-.9Z' }),
+      ]));
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        hideTurnPopover();
+        globalScope.__apdSidebarShell?.openPanel?.('settings', 'bar');
+      });
+      footerEl.append(textEl, btn);
+      toolbar.prepend(footerEl);
+    } else {
+      textEl = footerEl.querySelector(':scope > .apd-turn-footer-text');
+    }
+    footerEl._apdTurn = turn || null;
+    if (textEl && textEl.textContent !== textValue) textEl.textContent = textValue;
+    if (turnPopAnchor === footerEl && turnPopEl && !turnPopEl.hidden) {
+      renderTurnPopover(footerEl._apdTurn);
+      positionTurnPopover();
+    }
+  }
+
+  function syncTurnFooters() {
+    const turns = metrics?.speed?.turns;
+    if (disposed || prefs.turnFooter === false || !metrics || !Array.isArray(turns) || !turns.length) {
+      clearTurnFooters();
+      return;
+    }
+    if (!document.getElementById(TURN_FOOTER_STYLE_ID)) {
+      const st = document.createElement('style');
+      st.id = TURN_FOOTER_STYLE_ID;
+      st.textContent = '.apd-turn-footer{display:flex;align-items:center;gap:4px;font-size:11px;line-height:16px;color:var(--apd-muted,#6b7280);font-variant-numeric:tabular-nums;padding:6px 0 8px;opacity:.85;user-select:none;min-width:0}.apd-turn-footer:hover{opacity:1}.apd-turn-footer-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.apd-turn-footer-settings{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;padding:0;border:0;border-radius:4px;background:transparent;color:inherit;cursor:pointer;opacity:0;pointer-events:none;transition:opacity 120ms ease,background-color 120ms ease}.apd-turn-footer:hover .apd-turn-footer-settings,.apd-turn-footer:focus-within .apd-turn-footer-settings{opacity:.72;pointer-events:auto}.apd-turn-footer-settings:hover,.apd-turn-footer-settings:focus-visible{opacity:1;background:rgba(128,128,128,.14)}';
+      (document.head || document.documentElement).append(st);
+    }
+    const toolbars = Array.from(document.querySelectorAll('[data-testid="cascade-system-message-toolbar"]'));
+    if (!toolbars.length) {
+      hideTurnPopover();
+      return;
+    }
+    const total = Number.isSafeInteger(metrics.speed?.totalCompletedTurns) ? metrics.speed.totalCompletedTurns : turns.length;
+    if (toolbars.length === total && turns.length <= total) {
+      const offset = total - turns.length;
+      for (let i = 0; i < toolbars.length; i++) {
+        const turn = i >= offset ? turns[i - offset] : null;
+        const labelText = turn ? formatTurnFooter(turn) : '';
+        if (labelText) upsertTurnFooter(toolbars[i], labelText, turn);
+        else toolbars[i].querySelector(`:scope > [${FOOTER_ATTR}]`)?.remove();
+      }
+      if (turnPopAnchor && !turnPopAnchor.isConnected) hideTurnPopover();
+      return;
+    }
+    const running = /RUNNING|STREAMING|GENERATING|IN_PROGRESS/i.test(String(metrics.speed?.status || ''));
+    const latestTurn = turns[turns.length - 1];
+    for (const tb of toolbars) {
+      if (!running && latestTurn && tb.closest('[data-turn-content="latest"]')) {
+        const labelText = formatTurnFooter(latestTurn);
+        if (labelText) upsertTurnFooter(tb, labelText, latestTurn);
+      } else {
+        tb.querySelector(`:scope > [${FOOTER_ATTR}]`)?.remove();
+      }
+    }
+    if (turnPopAnchor && !turnPopAnchor.isConnected) hideTurnPopover();
+  }
+
   function scanAndMount() {
     if (disposed) return;
     const found = findComposer();
-    if (!found) return;
-    if (!composer || composer.row !== found.row || !hostNode?.isConnected) {
+    if (found && (!composer || composer.row !== found.row || !hostNode?.isConnected)) {
       mountToComposer(found);
     }
+    syncTurnFooters();
   }
 
   function scheduleScan() {
@@ -2092,6 +2432,7 @@
       cardEl.replaceChildren(buildCardContent(activeCard));
     }
     scheduleLayout();
+    syncTurnFooters();
   }
 
   function updatePreferences(nextPrefs) {
@@ -2111,6 +2452,7 @@
       renderChips();
       scheduleLayout();
     }
+    syncTurnFooters();
   }
 
   function resolveSidecarUrl() {
@@ -2148,8 +2490,13 @@
   }
 
   function onDocClick(event) {
-    if (!pinnedCard) return;
     const target = event.target;
+    if (turnPopPinned) {
+      const inTurnAnchor = turnPopAnchor && target instanceof Node && turnPopAnchor.contains(target);
+      const inHost = hostNode && target instanceof Node && hostNode.contains(target);
+      if (!inTurnAnchor && !inHost) hideTurnPopover();
+    }
+    if (!pinnedCard) return;
     if (hostNode && target instanceof Node && hostNode.contains(target)) return;
     if (leftQuotaNode && target instanceof Node && leftQuotaNode.contains(target)) return;
     closeCard();
@@ -2187,6 +2534,8 @@
       clearInterval(pollTimer);
       clearTimeout(hoverOpenTimer);
       clearTimeout(hoverCloseTimer);
+      clearTurnFooters();
+      document.getElementById(TURN_FOOTER_STYLE_ID)?.remove();
       if (scanRaf !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(scanRaf);
       if (layoutRaf !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(layoutRaf);
       themeController?.dispose();

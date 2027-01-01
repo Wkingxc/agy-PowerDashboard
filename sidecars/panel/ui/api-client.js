@@ -1,4 +1,4 @@
-// Clean HTTP API client wrapping all 14 API_ROUTES registered on window.APD.api.
+// Clean HTTP API client wrapping all 13 API_ROUTES registered on window.APD.api.
 (function () {
   'use strict';
   const APD = (window.APD = window.APD || {});
@@ -9,7 +9,6 @@
     SESSIONS: '/api/sessions',
     SESSION_AUDIT: '/api/session-audit',
     REQUEST_LOGS: '/api/request-logs',
-    PRICING: '/api/pricing',
     DUBIAS: '/api/dubias',
     PREFERENCES: '/api/preferences',
     ACCOUNTS: '/api/accounts',
@@ -79,10 +78,6 @@
     getSessions: function (q) { return request(ROUTES.SESSIONS, { query: q }); },
     getSessionAudit: function (sessionId) { return request(ROUTES.SESSION_AUDIT, { query: { sessionId: sessionId } }); },
     getRequestLogs: function (q) { return request(ROUTES.REQUEST_LOGS, { query: q }); },
-    getPricing: function (q) { return request(ROUTES.PRICING, { query: q }); },
-    refreshPricing: function () { return request(ROUTES.PRICING, { method: 'POST', body: { action: 'refresh' } }); },
-    savePricingOverrides: function (tier, overrides) { return request(ROUTES.PRICING, { method: 'PUT', body: { tier: tier, overrides: overrides } }); },
-    resetPricingOverride: function (tier, model) { return request(ROUTES.PRICING, { method: 'DELETE', query: { tier: tier, model: model } }); },
     getDubias: function () { return request(ROUTES.DUBIAS); },
     postDubias: function (body) { return request(ROUTES.DUBIAS, { method: 'POST', body: body }); },
     getPreferences: function () { return request(ROUTES.PREFERENCES); },

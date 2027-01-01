@@ -353,7 +353,7 @@ test('e2e: full integrated createPanelServer — all 14 API routes, security hea
     assert.equal(migRun.json.dataCopied.usageFiles, 1);
     assert.equal(migRun.json.dataCopied.historyFiles, 1);
 
-    // 4. Verify all 14 API_ROUTES respond with ok:true and security headers
+    // 4. Verify all 13 API_ROUTES respond with ok:true and security headers
     for (const route of API_ROUTE_LIST) {
       const r = await httpRaw({ port, path: route });
       assert.equal(r.status, 200, `GET ${route} should return 200`);
@@ -362,44 +362,28 @@ test('e2e: full integrated createPanelServer — all 14 API routes, security hea
       assert.equal(r.headers['x-content-type-options'], 'nosniff', `${route} missing nosniff`);
     }
 
-    // 5. Verify overview, sessions, session-audit, request-logs contain real migrated data
+    // Verify removed /api/pricing returns 404
+    const pr404 = await httpRaw({ port, path: '/api/pricing' });
+    assert.equal(pr404.status, 404);
+
+    // 5. Verify overview, sessions, session-audit, request-logs contain real migrated data (zero pricing fields)
     const ov = await httpRaw({ port, path: `${API_ROUTES.OVERVIEW}?range=all` });
     assert.equal(ov.json.totals.requests, 2);
     assert.ok(ov.json.totals.inputTokens > 50000);
-    assert.ok(ov.json.totals.estimatedCostUsd > 0);
-    assert.ok(ov.json.totals.savedCostUsd > 0);
+    assert.equal(ov.json.totals.estimatedCostUsd, undefined);
     assert.equal(ov.json.byModel.length, 2);
 
     const logs = await httpRaw({ port, path: `${API_ROUTES.REQUEST_LOGS}?page=1&pageSize=10` });
     assert.equal(logs.json.total, 2);
     assert.equal(logs.json.rows.length, 2);
+    assert.equal(logs.json.rows[0].costUsd, undefined);
 
-    // 6. Verify real pricing-service PUT & DELETE seams
-    const prGet = await httpRaw({ port, path: API_ROUTES.PRICING });
-    assert.ok(prGet.json.official?.models?.['gemini-4-hydrogen'], 'real pricing-service must expose official.models');
+    // 6. Verify real Dubias multi-model discovery + manual-challenges + server.mjs <-> ls-probe.mjs callLsRpc seam
+    const dubGet = await httpRaw({ port, path: API_ROUTES.DUBIAS });
+    assert.equal(dubGet.status, 200);
+    assert.equal(dubGet.json.models.length, 1);
+    assert.equal(dubGet.json.models[0].id, 'gemini-4-hydrogen');
 
-    const prPut = await httpRaw({
-      port,
-      path: API_ROUTES.PRICING,
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        tier: 'standard',
-        overrides: { 'gemini-4-hydrogen': { input: 2.0, output: 10.0, cacheRead: 0.1, cacheWrite30m: 0, cacheWrite12h: 0 } },
-      }),
-    });
-    assert.equal(prPut.status, 200);
-    assert.deepEqual(prPut.json.overrides.standard['gemini-4-hydrogen'], [2, 10, 0.1, 0, 0]);
-
-    const prDel = await httpRaw({
-      port,
-      path: `${API_ROUTES.PRICING}?tier=standard&model=gemini-4-hydrogen`,
-      method: 'DELETE',
-    });
-    assert.equal(prDel.status, 200);
-    assert.equal(prDel.json.overrides.standard['gemini-4-hydrogen'], undefined);
-
-    // 7. Verify real Dubias manual-challenges + server.mjs <-> ls-probe.mjs callLsRpc seam
     const dubManual = await httpRaw({
       port,
       path: API_ROUTES.DUBIAS,
@@ -658,6 +642,7 @@ test('e2e regression: plugin:// panelUrl, non-zero context percent from usedFrac
     assert.ok(barSrc.includes("return 'Ctx';") && barSrc.includes("return 'Wk';"), 'inline status bar labels must stay English regardless of panel language');
     assert.ok(barSrc.includes('Latest decode') && barSrc.includes('Session Token · Cache') && barSrc.includes('Five-hour quota'), 'hover cards must match original upper-half layouts');
     assert.ok(barSrc.includes('GEMINI ONLY') && !barSrc.includes('quota-siblings'), 'quota hover card must show Gemini only without Claude siblings');
+    assert.ok(barSrc.includes('syncTurnFooters') && barSrc.includes('cascade-system-message-toolbar') && barCss.includes('.turn-popover'), 'inline-bar must render per-turn reply footer and detail popover');
     assert.ok(bundle.includes('window.__apdInlineBar.dispose'), 'CDP bundle must hot-swap dispose stale instances on sidecar reload');
   } finally {
     await rm(tmp, { recursive: true, force: true });
@@ -694,7 +679,17 @@ test('e2e regression: exact original GetCascadeTrajectoryGeneratorMetadata + rat
       async getQuotaSummary() { return [{ id: 'gemini', name: 'Gemini', windows: { '5h': { available: true, remaining: 0.9, resetAt: new Date(Date.now() + 3600000).toISOString() }, weekly: { available: true, remaining: 0.94, resetAt: new Date(Date.now() + 86400000).toISOString() } } }]; },
       async getAllCascadeTrajectories() { return { trajectorySummaries: {} }; },
       async getCascadeTrajectorySteps() {
-        return { steps: [{ type: 'CORTEX_STEP_TYPE_USER_INPUT' }] };
+        return {
+          steps: [
+            { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: '2027-01-01T10:00:00.000Z' } },
+            {
+              type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+              status: 'CORTEX_STEP_STATUS_DONE',
+              metadata: { createdAt: '2027-01-01T10:00:01.000Z', completedAt: '2027-01-01T10:00:10.000Z' },
+              plannerResponse: { response: 'Done!', toolCalls: [] },
+            },
+          ],
+        };
       },
       async getAllCascadeTrajectoryGeneratorMetadata() {
         return [
@@ -755,6 +750,13 @@ test('e2e regression: exact original GetCascadeTrajectoryGeneratorMetadata + rat
       assert.equal(res.json.cache.uncachedTokens, 15500);
       assert.equal(res.json.cache.outputTokens, 940);
       assert.deepEqual(res.json.speed.recentTps, [150, 200]);
+      // Per-turn reply footer summary populated
+      assert.equal(res.json.speed.totalCompletedTurns, 1);
+      assert.equal(res.json.speed.turns.length, 1);
+      assert.equal(res.json.speed.turns[0].model, 'Gemini Neon (XHigh)');
+      assert.equal(res.json.speed.turns[0].inputTokens, 50000);
+      assert.equal(res.json.speed.turns[0].outputTokens, 300);
+      assert.equal(res.json.speed.turns[0].durationSeconds, 10);
     } finally {
       await panel.close();
     }

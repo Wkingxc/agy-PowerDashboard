@@ -16,7 +16,7 @@ export const UI_JS_FILES = Object.freeze([
   'views/session-view.js',
   'views/requests-view.js',
   'views/quota-view.js',
-  'views/prices-view.js',
+  'views/fingerprint-view.js',
   'views/settings-view.js',
   'app.js',
 ]);

@@ -19,7 +19,7 @@ export const PANEL_TABS = Object.freeze([
   'session',
   'requests',
   'quota',
-  'prices',
+  'fingerprint',
   'settings',
 ]);
 
@@ -27,7 +27,6 @@ export const SETTINGS_GROUPS = Object.freeze([
   'general',
   'bar',
   'usage',
-  'model',
   'accounts',
   'system',
 ]);
@@ -128,9 +127,6 @@ export const USAGE_TIME_RANGES = Object.freeze([
 ]);
 export const USAGE_SCOPES = Object.freeze(['local', 'account']);
 export const TOKEN_UNITS = Object.freeze(['short', 'zh', 'exact']);
-export const CURRENCIES = Object.freeze(['USD', 'CNY']);
-export const PRICING_BASES = Object.freeze(['custom', 'official']);
-export const PRICING_TIERS = Object.freeze(['standard', 'fast', 'ultrafast', 'batch', 'flex']);
 
 export const INLINE_LAYOUT_TIERS = Object.freeze([
   'full',
@@ -155,6 +151,7 @@ export const DUBIAS_ACTIONS = Object.freeze([
   'stop',
   'manual-challenges',
   'manual-score',
+  'clear-history',
 ]);
 
 export const SECURITY_CSP_DIRECTIVES = Object.freeze([

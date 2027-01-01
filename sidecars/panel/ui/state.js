@@ -3,8 +3,8 @@
   'use strict';
   const APD = (window.APD = window.APD || {});
 
-  const TABS = ['overview', 'session', 'requests', 'quota', 'prices', 'settings'];
-  const SETTINGS_GROUPS = ['general', 'bar', 'usage', 'model', 'accounts', 'system'];
+  const TABS = ['overview', 'session', 'requests', 'quota', 'fingerprint', 'settings'];
+  const SETTINGS_GROUPS = ['general', 'bar', 'usage', 'accounts', 'system'];
 
   const DEFAULT_PREFERENCES = {
     language: 'zh-CN',
@@ -35,19 +35,14 @@
     turnFooter: true,
     liveSessions: true,
     barGithub: false,
-    defaultRange: 'cycle',
+    dubiasContextShortcut: false,
+    defaultRange: '7d',
     usageScope: 'local',
     tokenUnit: 'short',
     maskProjectNames: false,
-    estimatedCost: true,
-    currency: 'USD',
-    fxRate: 7.2,
-    pricingBasis: 'custom',
     quotaFetch: true,
     quotaForecast: true,
     overviewQuotaStrip: true,
-    dubiasEnabled: true,
-    dubiasContextShortcut: false,
     accountSwitcher: false,
     autoRelaunchDebug: false,
     autoCheckUpdates: false,
@@ -85,7 +80,7 @@
     range: '7d',
     customFrom: '',
     customTo: '',
-    heatmapMetric: 'tokens', // 'tokens' | 'requests' | 'cost'
+    heatmapMetric: 'tokens', // 'tokens' | 'requests'
     contextViewMode: 'bar', // 'pie' | 'bar' | 'list' | 'map'
     auditTab: 'files', // 'files' | 'commands' | 'steps'
     selectedSessionId: null,
@@ -93,9 +88,6 @@
     requestFilters: { q: '', model: '', session: '', role: '', result: '', page: 1, pageSize: 25 },
     quotaDisplayAs: 'remaining', // 'remaining' | 'used'
     quotaTimeMode: 'countdown', // 'countdown' | 'exact'
-    pricingTier: 'standard',
-    pricingContext: 'short', // 'short' | 'long'
-    pricingEditing: false,
     loading: false,
     saveStatus: '',
     saveError: false,
@@ -106,9 +98,10 @@
     sessions: null,
     sessionAudit: null,
     requestLogs: null,
-    pricing: null,
     dubias: null,
-    dubiasManual: { challenges: null, answers: ['', '', ''], result: null, error: null },
+    dubiasSelectedModel: '',
+    dubiasCustomModel: '',
+    dubiasManual: { challenges: null, answers: ['', '', ''], label: '', result: null, error: null },
     accounts: null,
     nativeI18n: null,
     migrate: null,

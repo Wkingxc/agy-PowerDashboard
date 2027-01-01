@@ -116,10 +116,48 @@ function normalizeContextMetrics(ctx, model = null) {
   };
 }
 
-function parseIsoDurationMs(startIso, endIso) {
-  const a = typeof startIso === 'string' ? Date.parse(startIso) : NaN;
-  const b = typeof endIso === 'string' ? Date.parse(endIso) : NaN;
-  return Number.isFinite(a) && Number.isFinite(b) && b > a ? b - a : null;
+function parseIsoMs(iso) {
+  if (typeof iso !== 'string' || !iso) return NaN;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+const TOOL_STEP_RE = /(?:TOOL|RUN_COMMAND|COMMAND_EXECUTION|CODE_ACTION|VIEW_FILE|WRITE_TO_FILE|REPLACE_FILE|GREP_SEARCH|FIND_BY_NAME|SEARCH_WEB|READ_URL|MCP_|BROWSER_|LIST_DIR)/i;
+
+function clampIntervals(intervals, startMs, endMs) {
+  if (!Array.isArray(intervals) || !intervals.length) return [];
+  const lo = Number.isFinite(startMs) ? startMs : -Infinity;
+  const hi = Number.isFinite(endMs) ? endMs : Infinity;
+  const out = [];
+  for (const [a, b] of intervals) {
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    const s = Math.max(lo, a);
+    const e = Math.min(hi, b);
+    if (e > s) out.push([s, e]);
+  }
+  return out;
+}
+
+function unionSeconds(intervals) {
+  if (!Array.isArray(intervals) || !intervals.length) return 0;
+  const sorted = intervals
+    .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a)
+    .sort((x, y) => x[0] - y[0]);
+  if (!sorted.length) return 0;
+  let totalMs = 0;
+  let [curS, curE] = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    const [s, e] = sorted[i];
+    if (s <= curE) {
+      if (e > curE) curE = e;
+    } else {
+      totalMs += curE - curS;
+      curS = s;
+      curE = e;
+    }
+  }
+  totalMs += curE - curS;
+  return totalMs / 1000;
 }
 
 function parseProtoSeconds(val) {
@@ -145,26 +183,79 @@ function resolveModelDisplayName(raw, modelAliases) {
   return modelAliases?.get(trimmed.toLowerCase()) || trimmed;
 }
 
-// Exact port of agy-context-dashboard's trajectoryMetrics() generatorMetadata + rate-quality (RATE_VERSION=4).
-// Uses GetCascadeTrajectoryGeneratorMetadata (chatModel.streamingDuration & chatModel.timeToFirstToken)
-// as the primary authoritative source for decode TPS, session decode, E2E speed, TTFT P50/Last, Peak decode,
-// and settled context window usage; falls back to step metadata only when generatorMetadata is unavailable.
-function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = null) {
+// Exact port of agy-context-dashboard's trajectoryMetrics() generatorMetadata + rate-quality (RATE_VERSION=4)
+// + per-turn reply footer segmentation (turns & totalCompletedTurns).
+function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = null, trajectoryStatus = null) {
   const hasGenUsage = Array.isArray(generators) && generators.some((g) => g?.chatModel?.usage);
   const safeSteps = Array.isArray(steps) ? steps : [];
   if (!hasGenUsage && !safeSteps.length) return null;
 
+  const responseRunning = /RUNNING|STREAMING|GENERATING|IN_PROGRESS/i.test(String(trajectoryStatus || ''));
   let rounds = 0;
   let compactions = 0;
   const compactionSteps = new Set();
+  const turnSegments = [];
+  let turnSeg = { start: 0, end: -1, hasVisible: false, completed: false, hasStepsAfterReply: false };
   for (let i = 0; i < safeSteps.length; i++) {
-    const type = String(safeSteps[i]?.type || '').toUpperCase();
-    if (type.includes('USER_INPUT')) rounds += 1;
+    const s = safeSteps[i];
+    const type = String(s?.type || '').toUpperCase();
+    const isUser = type.includes('USER_INPUT');
+    if (isUser) {
+      rounds += 1;
+      if (turnSeg.hasVisible && turnSeg.completed) turnSegments.push({ start: turnSeg.start, end: i - 1 });
+      turnSeg = { start: i, end: i, hasVisible: false, completed: false, hasStepsAfterReply: false };
+    }
     if (type.includes('COMPACT') || type.includes('CHECKPOINT')) {
       compactions += 1;
       compactionSteps.add(i);
     }
+    turnSeg.end = i;
+    if (/PLANNER_RESPONSE/.test(type) && String(s?.plannerResponse?.response || '').trim()) {
+      const done = !/RUNNING|PENDING|GENERATING/.test(String(s?.status || ''));
+      const hasTools = Array.isArray(s?.plannerResponse?.toolCalls) && s.plannerResponse.toolCalls.length > 0;
+      turnSeg.hasVisible = true;
+      turnSeg.completed = done;
+      turnSeg.hasStepsAfterReply = hasTools;
+    } else if (!isUser && turnSeg.hasVisible && !/SYSTEM_MESSAGE/.test(type)) {
+      turnSeg.hasStepsAfterReply = true;
+      if (/RUNNING|PENDING|GENERATING/.test(String(s?.status || '')) && responseRunning) {
+        turnSeg.completed = false;
+      }
+    }
   }
+  if (turnSeg.hasVisible && turnSeg.completed && !(responseRunning && turnSeg.hasStepsAfterReply)) {
+    turnSegments.push({ start: turnSeg.start, end: turnSeg.end });
+  }
+
+  const turnWindowStart = Math.max(0, turnSegments.length - 64);
+  const turnAcc = turnSegments.map((_, idx) => ({
+    turnIndex: idx + 1,
+    model: '',
+    models: new Set(),
+    requests: 0,
+    toolCalls: 0,
+    inputTokens: 0,
+    uncachedTokens: 0,
+    cachedTokens: 0,
+    cacheWriteTokens: 0,
+    outputTokens: 0,
+    responseTokens: 0,
+    thinkingTokens: 0,
+    streamTokens: 0,
+    streamSeconds: 0,
+    modelSeconds: 0,
+    timedRequests: 0,
+    startMs: NaN,
+    firstStepMs: NaN,
+    endMs: NaN,
+    postReplyEndMs: NaN,
+    lastStepMs: NaN,
+    endFromTerminalReply: false,
+    status: null,
+    toolIntervals: idx >= turnWindowStart ? [] : null,
+    plannerIntervals: idx >= turnWindowStart ? [] : null,
+  }));
+  const stepGenEndMs = new Float64Array(safeSteps.length).fill(NaN);
 
   // Primary path: authoritative GetCascadeTrajectoryGeneratorMetadata + rate-quality.mjs (RATE_VERSION=4)
   if (hasGenUsage) {
@@ -196,6 +287,21 @@ function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = nul
       const formattedModel = resolveModelDisplayName(rawModel, modelAliases);
       if (formattedModel) lastModel = formattedModel;
 
+      const gStepIndices = Array.isArray(generator.stepIndices) ? generator.stepIndices : [];
+      const genCreatedMs = parseIsoMs(chat.chatStartMetadata?.createdAt);
+      const duration = parseProtoSeconds(chat.streamingDuration);
+      const ttft = parseProtoSeconds(chat.timeToFirstToken);
+      if (Number.isFinite(genCreatedMs)) {
+        const genEndMs = genCreatedMs + ((ttft ?? 0) + (duration ?? 0)) * 1000;
+        for (const si of gStepIndices) {
+          if (Number.isInteger(si) && si >= 0 && si < safeSteps.length) {
+            if (!Number.isFinite(stepGenEndMs[si]) || genEndMs > stepGenEndMs[si]) {
+              stepGenEndMs[si] = genEndMs;
+            }
+          }
+        }
+      }
+
       if (!chat.usage) continue;
       const usage = chat.usage;
 
@@ -205,8 +311,6 @@ function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = nul
         : usage.messageId
           ? `message:${usage.messageId}`
           : `index:${index}`;
-      const duration = parseProtoSeconds(chat.streamingDuration);
-      const ttft = parseProtoSeconds(chat.timeToFirstToken);
       const signature = JSON.stringify([
         usage.outputTokens,
         usage.responseOutputTokens,
@@ -233,6 +337,7 @@ function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = nul
       const thinking = parseTokenInt(usage.thinkingOutputTokens);
       const responseTokens = visible ?? (output !== null && thinking !== null ? Math.max(0, output - thinking) : output);
       const combinedOutput = visible !== null && thinking !== null ? parseTokenInt(thinking + visible) : null;
+      const reqThinking = thinking ?? 0;
 
       // Antigravity chatModel.streamingDuration spans thinking and visible output together,
       // so pair it with total outputTokens (thinking + response).
@@ -267,11 +372,36 @@ function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = nul
         if (reqUncached >= 20000 && prevCtxUsed > 0 && curUsed - prevCtxUsed >= 20000) {
           bloatCount += 1;
         }
-        const gStepIndices = Array.isArray(generator.stepIndices) ? generator.stepIndices : [];
         const hasCompactionStep = gStepIndices.some((si) => compactionSteps.has(si));
         const dropped = prevCtxUsed > 0 && curUsed < prevCtxUsed * 0.72;
         contextTrend.push({ tokens: reqInput, compaction: hasCompactionStep || dropped });
         prevCtxUsed = curUsed;
+      }
+
+      // Per-turn accumulation (matches original metrics.mjs:513-532)
+      let turnSegIdx = -1;
+      const firstTurnStep = gStepIndices.find((si) => Number.isInteger(si) && si >= 0 && si < safeSteps.length);
+      if (firstTurnStep !== undefined) {
+        turnSegIdx = turnSegments.findIndex((seg) => firstTurnStep >= seg.start && firstTurnStep <= seg.end);
+        if (turnSegIdx >= 0) {
+          const acc = turnAcc[turnSegIdx];
+          if (formattedModel) {
+            acc.model = formattedModel;
+            acc.models.add(formattedModel);
+          }
+          acc.requests++;
+          acc.inputTokens += reqInput;
+          acc.uncachedTokens += reqUncached;
+          acc.cachedTokens += reqRead;
+          acc.cacheWriteTokens += reqWrite;
+          acc.outputTokens += reqOutput;
+          acc.responseTokens += responseTokens ?? 0;
+          acc.thinkingTokens += reqThinking;
+          if (ttft !== null || duration !== null) {
+            acc.modelSeconds += (ttft ?? 0) + (duration ?? 0);
+            acc.timedRequests++;
+          }
+        }
       }
 
       const reasons = [];
@@ -298,7 +428,7 @@ function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = nul
         reasons.push('retry-scope');
       }
 
-      const planners = (Array.isArray(generator.stepIndices) ? generator.stepIndices : [])
+      const planners = gStepIndices
         .map((si) => (Number.isInteger(si) && si >= 0 ? safeSteps[si] : null))
         .filter((step) => /PLANNER_RESPONSE/.test(String(step?.type || '')));
       const toolOnly = planners.length > 0 && planners.every(
@@ -313,6 +443,7 @@ function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = nul
         ttft,
         reasons,
         toolOnly,
+        turnSegIdx,
         tps: streamTokens !== null && duration > 0 ? streamTokens / duration : null,
         model: formattedModel,
         basis,
@@ -345,6 +476,10 @@ function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = nul
         lastQualified = s;
         streamingSeconds += s.duration;
         sampledTokens += s.outputTokens;
+        if (s.turnSegIdx >= 0 && s.duration > 0 && s.outputTokens !== null) {
+          turnAcc[s.turnSegIdx].streamTokens += s.outputTokens;
+          turnAcc[s.turnSegIdx].streamSeconds += s.duration;
+        }
         if (typeof s.ttft === 'number' && Number.isFinite(s.ttft) && s.ttft + s.duration > 0) {
           e2eTokens += s.outputTokens;
           e2eSeconds += s.ttft + s.duration;
@@ -356,6 +491,117 @@ function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = nul
         }
       }
     }
+
+    // Per-turn timing & tool calls pass (matches original metrics.mjs:595-668)
+    let segCursor = 0;
+    for (let i = 0; i < safeSteps.length; i++) {
+      const s = safeSteps[i];
+      const typeText = String(s?.type || '');
+      const isUser = /USER_INPUT/.test(typeText);
+      const isTool = TOOL_STEP_RE.test(typeText) || Boolean(s?.metadata?.toolCall);
+      const isPlanner = /PLANNER_RESPONSE/.test(typeText);
+      while (segCursor < turnSegments.length && i > turnSegments[segCursor].end) segCursor++;
+      const activeTurn = segCursor < turnSegments.length && i >= turnSegments[segCursor].start ? turnAcc[segCursor] : null;
+      if (!activeTurn) continue;
+      const isSystem = /SYSTEM_MESSAGE/.test(typeText);
+      const meta = s?.metadata;
+      const stepCreate = parseIsoMs(meta?.createdAt);
+      const stepStart = parseIsoMs(meta?.startedAt);
+      const rawEnd = parseIsoMs(meta?.completedAt);
+      const finEnd = parseIsoMs(meta?.finishedGeneratingAt);
+      const stepEnd = Number.isFinite(rawEnd) ? rawEnd : (Number.isFinite(finEnd) ? finEnd : (isPlanner ? stepGenEndMs[i] : NaN));
+      if (i === turnSegments[segCursor].start) {
+        activeTurn.startMs = Number.isFinite(stepStart) ? stepStart : (isUser && Number.isFinite(stepEnd) ? stepEnd : stepCreate);
+      }
+      if (!isSystem || i === turnSegments[segCursor].start) {
+        const earliest = Number.isFinite(stepCreate) && Number.isFinite(stepStart)
+          ? Math.min(stepCreate, stepStart)
+          : (Number.isFinite(stepCreate) ? stepCreate : stepStart);
+        if (Number.isFinite(earliest) && (!Number.isFinite(activeTurn.firstStepMs) || earliest < activeTurn.firstStepMs)) {
+          activeTurn.firstStepMs = earliest;
+        }
+        const latestTs = Number.isFinite(stepEnd) ? stepEnd : stepCreate;
+        if (Number.isFinite(latestTs) && (!Number.isFinite(activeTurn.lastStepMs) || latestTs > activeTurn.lastStepMs)) {
+          activeTurn.lastStepMs = latestTs;
+        }
+      }
+      if (isPlanner) {
+        if (activeTurn.plannerIntervals) {
+          const pStart = Number.isFinite(stepCreate) ? stepCreate : stepStart;
+          if (Number.isFinite(pStart) && Number.isFinite(stepEnd) && stepEnd >= pStart) {
+            activeTurn.plannerIntervals.push([pStart, stepEnd]);
+          }
+        }
+        const hasVisibleReply = Boolean(String(s?.plannerResponse?.response || '').trim());
+        const hasTools = Array.isArray(s?.plannerResponse?.toolCalls) && s.plannerResponse.toolCalls.length > 0;
+        const plannerEnd = Number.isFinite(stepEnd) ? stepEnd : stepCreate;
+        const normStatus = String(s?.status || '').replace(/^CORTEX_STEP_STATUS_/, '').trim();
+        if (hasVisibleReply) {
+          if (Number.isFinite(plannerEnd)) activeTurn.endMs = plannerEnd;
+          activeTurn.endFromTerminalReply = !hasTools;
+          activeTurn.postReplyEndMs = NaN;
+          if (normStatus) activeTurn.status = normStatus;
+        } else {
+          activeTurn.endFromTerminalReply = false;
+          if (Number.isFinite(plannerEnd)) activeTurn.postReplyEndMs = plannerEnd;
+          if (normStatus) activeTurn.status = normStatus;
+        }
+      }
+      if (isTool) {
+        activeTurn.toolCalls++;
+        const tStart = Number.isFinite(stepStart) ? stepStart : stepCreate;
+        if (activeTurn.toolIntervals && Number.isFinite(tStart) && Number.isFinite(stepEnd) && stepEnd >= tStart) {
+          activeTurn.toolIntervals.push([tStart, stepEnd]);
+        }
+        const toolEnd = Number.isFinite(stepEnd) ? stepEnd : tStart;
+        if (!activeTurn.endFromTerminalReply && Number.isFinite(toolEnd) && (!Number.isFinite(activeTurn.postReplyEndMs) || toolEnd > activeTurn.postReplyEndMs)) {
+          activeTurn.postReplyEndMs = toolEnd;
+        }
+      }
+    }
+
+    const turns = turnAcc.slice(-64).map((item) => {
+      const startMs = Number.isFinite(item.startMs) ? item.startMs : item.firstStepMs;
+      const settledEndMs = !item.endFromTerminalReply && Number.isFinite(item.postReplyEndMs)
+        ? (Number.isFinite(item.endMs) ? Math.max(item.endMs, item.postReplyEndMs) : item.postReplyEndMs)
+        : item.endMs;
+      const endMs = Number.isFinite(settledEndMs) ? settledEndMs : item.lastStepMs;
+      const durationSeconds = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
+        ? (endMs - startMs) / 1000
+        : null;
+      const clampedTools = clampIntervals(item.toolIntervals, startMs, endMs);
+      const clampedPlanners = clampIntervals(item.plannerIntervals, startMs, endMs);
+      const toolSeconds = clampedTools.length ? unionSeconds(clampedTools) : 0;
+      const modelSeconds = item.timedRequests > 0 ? item.modelSeconds : null;
+      let otherSeconds = null;
+      if (durationSeconds !== null) {
+        const activeUnion = unionSeconds([...clampedPlanners, ...clampedTools]);
+        const activeEstimate = clampedPlanners.length ? activeUnion : Math.min(durationSeconds, (modelSeconds ?? 0) + toolSeconds);
+        otherSeconds = Math.max(0, durationSeconds - activeEstimate);
+      }
+      return {
+        turnIndex: item.turnIndex,
+        model: item.model || null,
+        multiModel: item.models.size > 1,
+        requests: item.requests,
+        toolCalls: item.toolCalls,
+        inputTokens: item.inputTokens,
+        uncachedTokens: item.uncachedTokens,
+        cachedTokens: item.cachedTokens,
+        cacheWriteTokens: item.cacheWriteTokens,
+        outputTokens: item.outputTokens,
+        responseTokens: item.responseTokens,
+        thinkingTokens: item.thinkingTokens,
+        hitRate: item.inputTokens > 0 ? item.cachedTokens / item.inputTokens : null,
+        tps: item.streamSeconds > 0 && item.streamTokens > 0 ? item.streamTokens / item.streamSeconds : null,
+        durationSeconds,
+        modelSeconds,
+        toolSeconds,
+        otherSeconds,
+        completedAt: Number.isFinite(endMs) ? new Date(endMs).toISOString() : null,
+        status: item.status,
+      };
+    });
 
     const sessionTps = streamingSeconds > 0 ? Math.round((sampledTokens / streamingSeconds) * 10) / 10 : null;
     const latestOkTps = latest?.status === 'ok' && Number.isFinite(latest.tps)
@@ -388,6 +634,7 @@ function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = nul
 
     return {
       model: lastModel,
+      status: trajectoryStatus || null,
       rateVersion: RATE_VERSION,
       latestRateStatus: latest?.status ?? 'missing',
       requests: ids.size,
@@ -399,6 +646,8 @@ function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = nul
       recentTps,
       ttftSeconds: ttftP50 ?? latestTtft,
       latestTtftSeconds: latestTtft,
+      turns,
+      totalCompletedTurns: turnSegments.length,
       outputTokens: totalOutput,
       inputTokens: totalInput,
       uncachedTokens: totalUncached,
@@ -584,25 +833,10 @@ function choosePrimaryQuotaGroup(groups, activeModel) {
   return groups.find((g) => /gemini/i.test(String(g.id || ''))) || groups[0] || null;
 }
 
-function defaultEstimateCost(record) {
-  // Conservative fallback per-1M rates when pricing service is unavailable
-  const inRate = 2.0 / 1e6;
-  const readRate = 0.2 / 1e6;
-  const writeRate = 2.5 / 1e6;
-  const outRate = 8.0 / 1e6;
-  const actual = (record.uncached * inRate) + (record.cacheRead * readRate) + (record.cacheWrite * writeRate) + (record.output * outRate);
-  const withoutCache = ((record.uncached + record.cacheRead + record.cacheWrite) * inRate) + (record.output * outRate);
-  return {
-    costUsd: Math.round(actual * 1e6) / 1e6,
-    savedUsd: Math.max(0, Math.round((withoutCache - actual) * 1e6) / 1e6),
-  };
-}
-
 export class TelemetryAggregator {
-  constructor({ lsClient, ledgerReader, pricingService = null, preferencesStore = null, now = Date.now } = {}) {
+  constructor({ lsClient, ledgerReader, preferencesStore = null, now = Date.now } = {}) {
     this.lsClient = lsClient;
     this.ledgerReader = ledgerReader;
-    this.pricingService = pricingService;
     this.preferencesStore = preferencesStore;
     this.now = now;
 
@@ -612,7 +846,7 @@ export class TelemetryAggregator {
     this._liveTrajectoryCache = new Map();
   }
 
-  async _getLiveConversationMetrics(conversationId) {
+  async _getLiveConversationMetrics(conversationId, trajectoryStatus = null) {
     if (!conversationId) return null;
     const hasGenFn = typeof this.lsClient?.getAllCascadeTrajectoryGeneratorMetadata === 'function'
       || typeof this.lsClient?.getCascadeTrajectoryGeneratorMetadata === 'function';
@@ -621,7 +855,7 @@ export class TelemetryAggregator {
 
     const key = String(conversationId).toLowerCase();
     const cached = this._liveTrajectoryCache.get(key);
-    if (cached && this.now() - cached.at < 2000) {
+    if (cached && this.now() - cached.at < 2000 && cached.status === trajectoryStatus) {
       return cached.value;
     }
     try {
@@ -650,8 +884,8 @@ export class TelemetryAggregator {
         fetchGenerators().catch(() => []),
         fetchSteps().catch(() => []),
       ]);
-      const value = summarizeLiveTrajectory(generators, steps, this.lsClient?.modelAliases || null);
-      this._liveTrajectoryCache.set(key, { at: this.now(), value });
+      const value = summarizeLiveTrajectory(generators, steps, this.lsClient?.modelAliases || null, trajectoryStatus);
+      this._liveTrajectoryCache.set(key, { at: this.now(), status: trajectoryStatus, value });
       if (this._liveTrajectoryCache.size > 16) {
         const oldest = this._liveTrajectoryCache.keys().next().value;
         this._liveTrajectoryCache.delete(oldest);
@@ -660,19 +894,6 @@ export class TelemetryAggregator {
     } catch {
       return null;
     }
-  }
-
-  _estimateRecordCost(record, prefs = {}) {
-    const fn = this.pricingService?.estimateCost || this.pricingService?.estimateRecord;
-    if (typeof fn === 'function') {
-      try {
-        const res = fn.call(this.pricingService, record, { basis: prefs.pricingBasis || 'custom' });
-        if (res && typeof res.costUsd === 'number') {
-          return { costUsd: res.costUsd, savedUsd: Number(res.savedUsd) || 0 };
-        }
-      } catch {}
-    }
-    return defaultEstimateCost(record);
   }
 
   async _refreshLiveQuota(force = false) {
@@ -737,7 +958,8 @@ export class TelemetryAggregator {
       || liveList[0]?.id
       || null;
 
-    const liveMetrics = targetCid ? await this._getLiveConversationMetrics(targetCid) : null;
+    const targetLiveMeta = targetCid ? liveList.find((s) => s.id === targetCid) || null : null;
+    const liveMetrics = targetCid ? await this._getLiveConversationMetrics(targetCid, targetLiveMeta?.status || null) : null;
     const matchedHistory = normalizedCid
       ? historyList.find((h) => h.id === normalizedCid) || null
       : (historyList[0] || null);
@@ -792,6 +1014,9 @@ export class TelemetryAggregator {
         recentTps: Array.isArray(activeSession?.recentTps) ? activeSession.recentTps : [],
         ttftSeconds: activeSession?.ttftSeconds ?? null,
         latestTtftSeconds: activeSession?.latestTtftSeconds ?? null,
+        turns: Array.isArray(activeSession?.turns) ? activeSession.turns : [],
+        totalCompletedTurns: Number.isSafeInteger(activeSession?.totalCompletedTurns) ? activeSession.totalCompletedTurns : 0,
+        status: activeSession?.status || targetLiveMeta?.status || null,
         outputTokens: activeSession?.outputTokens ?? 0,
         durationMs: 0,
       },
@@ -901,9 +1126,9 @@ export class TelemetryAggregator {
     let totalInput = 0;
     let totalOutput = 0;
     let totalCached = 0;
-    let totalCostUsd = 0;
-    let totalSavedUsd = 0;
+    let totalUncached = 0;
     let datedCount = 0;
+    let earliestRecordMs = Infinity;
 
     const dailyMap = new Map();
     const hourlyMap = new Map();
@@ -912,39 +1137,36 @@ export class TelemetryAggregator {
 
     for (const r of filtered) {
       const inputTokens = r.uncached + r.cacheRead + r.cacheWrite;
-      const { costUsd, savedUsd } = this._estimateRecordCost(r, prefs);
       totalInput += inputTokens;
       totalOutput += r.output;
       totalCached += r.cacheRead;
-      totalCostUsd += costUsd;
-      totalSavedUsd += savedUsd;
+      totalUncached += r.uncached;
 
       if (r.at !== null) {
         datedCount++;
+        if (r.at < earliestRecordMs) earliestRecordMs = r.at;
         const dayKey = formatDateKey(r.at);
-        const dayEntry = dailyMap.get(dayKey) || { date: dayKey, requests: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 };
+        const dayEntry = dailyMap.get(dayKey) || { date: dayKey, requests: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, uncachedTokens: 0 };
         dayEntry.requests++;
         dayEntry.inputTokens += inputTokens;
         dayEntry.outputTokens += r.output;
         dayEntry.cachedTokens += r.cacheRead;
-        dayEntry.costUsd += costUsd;
+        dayEntry.uncachedTokens += r.uncached;
         dailyMap.set(dayKey, dayEntry);
 
         const dt = new Date(r.at);
         const hourKey = `${dayKey} ${String(dt.getHours()).padStart(2, '0')}:00`;
-        const hEntry = hourlyMap.get(hourKey) || { date: hourKey, tokens: 0, requests: 0, costUsd: 0 };
+        const hEntry = hourlyMap.get(hourKey) || { date: hourKey, tokens: 0, requests: 0 };
         hEntry.tokens += inputTokens + r.output;
         hEntry.requests++;
-        hEntry.costUsd += costUsd;
         hourlyMap.set(hourKey, hEntry);
       }
 
-      const mEntry = modelMap.get(r.model) || { model: r.model, requests: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 };
+      const mEntry = modelMap.get(r.model) || { model: r.model, requests: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0 };
       mEntry.requests++;
       mEntry.inputTokens += inputTokens;
       mEntry.outputTokens += r.output;
       mEntry.cachedTokens += r.cacheRead;
-      mEntry.costUsd += costUsd;
       modelMap.set(r.model, mEntry);
 
       const sessionMeta = sessionLookup.get(r.conversationHash) || null;
@@ -961,16 +1183,15 @@ export class TelemetryAggregator {
         requests: 0,
         inputTokens: 0,
         outputTokens: 0,
-        costUsd: 0,
       };
       pEntry.requests++;
       pEntry.inputTokens += inputTokens;
       pEntry.outputTokens += r.output;
-      pEntry.costUsd += costUsd;
       projectMap.set(projKey, pEntry);
     }
 
-    // Build clear, range-aware heatmap cells ({ kind, date, label, dow, tokens, requests, costUsd })
+    // Build cohesive, range-aware heatmap cells:
+    // 24h -> 24 hourly tiles | 7d -> 7 rich day tiles | 30d -> 30 continuous daily tiles | all -> 26..52w fixed-square calendar
     const heatmap = [];
     if (bounds.range === '24h' || bounds.range === 'today') {
       const endHour = new Date(nowMs);
@@ -987,7 +1208,6 @@ export class TelemetryAggregator {
           label: `${hh}:00`,
           tokens: h ? h.tokens : 0,
           requests: h ? h.requests : 0,
-          costUsd: h ? Math.round(h.costUsd * 1e4) / 1e4 : 0,
         });
       }
     } else if (bounds.range === '7d') {
@@ -998,22 +1218,41 @@ export class TelemetryAggregator {
         const key = formatDateKey(d.getTime());
         const entry = dailyMap.get(key);
         heatmap.push({
-          kind: 'day-bar',
+          kind: 'day-tile',
           date: key,
           label: key.slice(5),
           dow: d.getDay(),
           tokens: entry ? entry.inputTokens + entry.outputTokens : 0,
           requests: entry ? entry.requests : 0,
-          costUsd: entry ? Math.round(entry.costUsd * 1e4) / 1e4 : 0,
+        });
+      }
+    } else if (bounds.range === '30d' || bounds.range === 'month') {
+      const todayStart = new Date(nowMs);
+      todayStart.setHours(0, 0, 0, 0);
+      for (let i = 29; i >= 0; i--) {
+        const d = new Date(todayStart.getTime() - i * DAY_MS);
+        const key = formatDateKey(d.getTime());
+        const entry = dailyMap.get(key);
+        heatmap.push({
+          kind: 'day-strip',
+          date: key,
+          label: key.slice(5),
+          dow: d.getDay(),
+          tokens: entry ? entry.inputTokens + entry.outputTokens : 0,
+          requests: entry ? entry.requests : 0,
         });
       }
     } else {
-      // GitHub-style calendar grid: 1 cell = 1 calendar day, aligned to Monday..Sunday rows
-      const weeks = bounds.range === '30d' || bounds.range === 'month' ? 5 : 12;
+      // Fixed-square GitHub-style calendar grid: 26..52 weeks, aligned Monday..Today
       const todayStart = new Date(nowMs);
       todayStart.setHours(0, 0, 0, 0);
       const todayDowMon = (todayStart.getDay() + 6) % 7; // Mon=0 .. Sun=6
-      const totalDays = (weeks - 1) * 7 + (todayDowMon + 1);
+      let spanWeeks = 26;
+      if (Number.isFinite(earliestRecordMs) && earliestRecordMs < todayStart.getTime()) {
+        const rawWeeks = Math.ceil((todayStart.getTime() - earliestRecordMs) / (7 * DAY_MS)) + 1;
+        spanWeeks = Math.max(26, Math.min(52, rawWeeks));
+      }
+      const totalDays = (spanWeeks - 1) * 7 + (todayDowMon + 1);
       const startDayMs = todayStart.getTime() - (totalDays - 1) * DAY_MS;
       for (let i = 0; i < totalDays; i++) {
         const d = new Date(startDayMs + i * DAY_MS);
@@ -1023,30 +1262,28 @@ export class TelemetryAggregator {
           kind: 'calendar-day',
           date: key,
           label: key.slice(5),
+          month: d.getMonth() + 1,
+          dayOfMonth: d.getDate(),
           dow: (d.getDay() + 6) % 7, // Mon=0 .. Sun=6
           tokens: entry ? entry.inputTokens + entry.outputTokens : 0,
           requests: entry ? entry.requests : 0,
-          costUsd: entry ? Math.round(entry.costUsd * 1e4) / 1e4 : 0,
         });
       }
     }
 
     const daily = [...dailyMap.values()]
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .map((d) => ({ ...d, costUsd: Math.round(d.costUsd * 1e4) / 1e4 }));
+      .sort((a, b) => a.date.localeCompare(b.date));
 
     const byModel = [...modelMap.values()]
       .sort((a, b) => (b.inputTokens + b.outputTokens) - (a.inputTokens + a.outputTokens))
       .map((m) => ({
         ...m,
         cacheHitRate: m.inputTokens > 0 ? Math.round((m.cachedTokens / m.inputTokens) * 1000) / 1000 : null,
-        costUsd: Math.round(m.costUsd * 1e4) / 1e4,
       }));
 
     const byProject = [...projectMap.values()]
       .sort((a, b) => (b.inputTokens + b.outputTokens) - (a.inputTokens + a.outputTokens))
-      .slice(0, 20)
-      .map((p) => ({ ...p, costUsd: Math.round(p.costUsd * 1e4) / 1e4 }));
+      .slice(0, 20);
 
     const integrity = {
       buckets: usageData.stats.buckets,
@@ -1074,8 +1311,7 @@ export class TelemetryAggregator {
         inputTokens: totalInput,
         outputTokens: totalOutput,
         cachedTokens: totalCached,
-        estimatedCostUsd: Math.round(totalCostUsd * 1e4) / 1e4,
-        savedCostUsd: Math.round(totalSavedUsd * 1e4) / 1e4,
+        uncachedTokens: totalUncached,
         cacheHitRate: totalInput > 0 ? Math.round((totalCached / totalInput) * 1000) / 1000 : null,
       },
       daily,
@@ -1177,7 +1413,6 @@ export class TelemetryAggregator {
         const prevHit = convLastHit.get(r.conversationHash);
         const cacheDrop = prevHit !== undefined && prevHit >= 0.5 && hitRate !== null && prevHit - hitRate >= 0.35;
         if (hitRate !== null) convLastHit.set(r.conversationHash, hitRate);
-        const { costUsd, savedUsd } = this._estimateRecordCost(r, prefs);
         const sessionMeta = sessionLookup.get(r.conversationHash) || null;
         const proj = sessionMeta?.title || r.project || r.conversationHash.slice(0, 12);
         return {
@@ -1195,8 +1430,6 @@ export class TelemetryAggregator {
           duration: r.duration,
           ttft: r.ttft,
           tps: r.duration && r.duration > 0 && r.output > 0 ? Math.round((r.output / r.duration) * 10) / 10 : null,
-          costUsd,
-          savedUsd,
           anomaly: cacheDrop ? 'cache-drop' : null,
           role: r.role,
         };

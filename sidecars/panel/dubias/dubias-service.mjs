@@ -39,6 +39,7 @@ function buildManualChallengesList(genFn) {
 export function createDubiasService({
   paths = {},
   getTargetContext = null,
+  getAvailableModels = null,
   callLsRpc = null,
   workerUrl = undefined,
   fetchImpl = undefined,
@@ -56,6 +57,8 @@ export function createDubiasService({
 
   let enabled = true;
   let target = null;
+  let models = [];
+  let history = [];
   let bank = { loaded: false, date: null, modelCount: 0 };
   let manualFallback = null;
   let activeController = null;
@@ -71,15 +74,49 @@ export function createDubiasService({
       .catch(() => {});
   }
 
-  async function refreshTarget() {
-    if (typeof getTargetContext !== 'function') return target;
-    try {
-      const ctx = await getTargetContext();
-      target = ctx && typeof ctx === 'object' ? ctx : null;
-    } catch {
-      target = null;
+  async function refreshContext() {
+    const tasks = [];
+    if (typeof getTargetContext === 'function') {
+      tasks.push(
+        Promise.resolve(getTargetContext())
+          .then((ctx) => {
+            target = ctx && typeof ctx === 'object' ? ctx : null;
+          })
+          .catch(() => {
+            target = null;
+          }),
+      );
     }
+    if (typeof getAvailableModels === 'function') {
+      tasks.push(
+        Promise.resolve(getAvailableModels())
+          .then((list) => {
+            if (Array.isArray(list)) models = list;
+          })
+          .catch(() => {}),
+      );
+    }
+    if (tasks.length) await Promise.all(tasks);
     return target;
+  }
+
+  function resolveModelLabel(modelId, explicitLabel = null) {
+    if (typeof explicitLabel === 'string' && explicitLabel.trim()) return explicitLabel.trim();
+    if (typeof modelId === 'string' && modelId.trim()) {
+      const hit = models.find((m) => m.id === modelId.trim() || m.label === modelId.trim());
+      if (hit?.label) return hit.label;
+      return modelId.trim();
+    }
+    return target?.model || 'Active Model';
+  }
+
+  function pushHistory(entry) {
+    history.unshift({
+      id: `run-${now()}-${Math.random().toString(36).slice(2, 7)}`,
+      at: new Date(now()).toISOString(),
+      ...entry,
+    });
+    if (history.length > 30) history = history.slice(0, 30);
   }
 
   async function scoreAnswers(answers, signal) {
@@ -121,7 +158,9 @@ export function createDubiasService({
     return buildDubiasPayload({
       enabled,
       target,
+      models: models.map((m) => ({ ...m })),
       job: job ? { ...job } : null,
+      history: history.map((h) => ({ ...h })),
       bank: { ...bank },
       manualFallback: manualFallback
         ? {
@@ -148,10 +187,11 @@ export function createDubiasService({
       });
     }
 
-    await refreshTarget();
+    await refreshContext();
     const model = typeof body?.model === 'string' && body.model.trim()
       ? body.model.trim()
-      : (target?.model || null);
+      : null;
+    const modelLabel = resolveModelLabel(model, body?.modelLabel);
 
     if (typeof callLsRpc !== 'function') {
       const challenges = buildManualChallengesList(genChallenges);
@@ -161,6 +201,8 @@ export function createDubiasService({
       };
       job = {
         mode: 'auto',
+        model,
+        modelLabel,
         busy: false,
         step: 0,
         totalSteps: 3,
@@ -182,6 +224,7 @@ export function createDubiasService({
     job = {
       mode: 'auto',
       model,
+      modelLabel,
       busy: true,
       step: 0,
       totalSteps: challenges.length,
@@ -214,15 +257,25 @@ export function createDubiasService({
         const { result, bank: nextBank } = await scoreAnswers(answers, controller.signal);
         if (nextBank) bank = nextBank;
         manualFallback = null;
+        const seconds = Math.max(0, Math.round((now() - startedAt) / 1000));
         job = {
           ...job,
           busy: false,
-          seconds: Math.max(0, Math.round((now() - startedAt) / 1000)),
+          seconds,
           status: 'done',
           errorCode: null,
           error: null,
           result,
         };
+        pushHistory({
+          mode: 'auto',
+          modelId: model,
+          modelLabel,
+          status: 'done',
+          seconds,
+          result,
+          error: null,
+        });
       } catch (err) {
         const errorCode = classifyErrorCode(err, controller.signal);
         if (errorCode === 'LS_OFFLINE' || errorCode === 'CREATE_FAILED') {
@@ -231,15 +284,28 @@ export function createDubiasService({
             challenges,
           };
         }
+        const seconds = Math.max(0, Math.round((now() - startedAt) / 1000));
+        const errMsg = err instanceof Error ? err.message : String(err);
         job = {
           ...job,
           busy: false,
-          seconds: Math.max(0, Math.round((now() - startedAt) / 1000)),
+          seconds,
           status: errorCode === 'CANCELLED' ? 'cancelled' : 'error',
           errorCode,
-          error: err instanceof Error ? err.message : String(err),
+          error: errMsg,
           result: null,
         };
+        if (errorCode !== 'CANCELLED') {
+          pushHistory({
+            mode: 'auto',
+            modelId: model,
+            modelLabel,
+            status: 'error',
+            seconds,
+            result: null,
+            error: errMsg,
+          });
+        }
       } finally {
         if (activeController === controller) activeController = null;
         if (activePromise === runPromise) activePromise = null;
@@ -265,7 +331,7 @@ export function createDubiasService({
   }
 
   async function handleManualChallenges() {
-    await refreshTarget();
+    await refreshContext();
     const challenges = buildManualChallengesList(genChallenges);
     manualFallback = {
       reason: 'MANUAL',
@@ -314,34 +380,48 @@ export function createDubiasService({
     const startedAt = now();
     const controller = new AbortController();
     activeController = controller;
+    const manualModelLabel = resolveModelLabel(body?.model || null, body?.modelLabel || 'Manual Paste');
 
     try {
       const { result, bank: nextBank } = await scoreAnswers(answers, controller.signal);
       if (nextBank) bank = nextBank;
+      const seconds = Math.max(0, Math.round((now() - startedAt) / 1000));
       job = {
         mode: 'manual',
-        model: target?.model || null,
+        model: body?.model || target?.model || null,
+        modelLabel: manualModelLabel,
         busy: false,
         step: answers.length,
         totalSteps: answers.length,
         startedAt,
-        seconds: Math.max(0, Math.round((now() - startedAt) / 1000)),
+        seconds,
         status: 'done',
         errorCode: null,
         error: null,
         result,
       };
+      pushHistory({
+        mode: 'manual',
+        modelId: body?.model || null,
+        modelLabel: manualModelLabel,
+        status: 'done',
+        seconds,
+        result,
+        error: null,
+      });
       return snapshot();
     } catch (err) {
       const errorCode = classifyErrorCode(err, controller.signal);
+      const seconds = Math.max(0, Math.round((now() - startedAt) / 1000));
       job = {
         mode: 'manual',
-        model: target?.model || null,
+        model: body?.model || target?.model || null,
+        modelLabel: manualModelLabel,
         busy: false,
         step: answers.length,
         totalSteps: answers.length,
         startedAt,
-        seconds: Math.max(0, Math.round((now() - startedAt) / 1000)),
+        seconds,
         status: 'error',
         errorCode,
         error: err instanceof Error ? err.message : String(err),
@@ -354,7 +434,8 @@ export function createDubiasService({
   }
 
   return {
-    getState() {
+    async getState() {
+      await refreshContext();
       return snapshot();
     },
 
@@ -370,6 +451,10 @@ export function createDubiasService({
       if (action === 'stop') return handleStop();
       if (action === 'manual-challenges') return handleManualChallenges();
       if (action === 'manual-score') return handleManualScore(body);
+      if (action === 'clear-history') {
+        history = [];
+        return snapshot();
+      }
       return snapshot();
     },
 

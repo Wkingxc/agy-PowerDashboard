@@ -12,7 +12,6 @@ import {
   CACHE_CHIP_MODES,
   CACHE_HIT_TONES,
   CONTEXT_CHIP_MODES,
-  CURRENCIES,
   DEFAULT_AUTO_EXPAND_KINDS,
   DEFAULT_LANGUAGE,
   DEFAULT_PANEL_WALLPAPER,
@@ -21,7 +20,6 @@ import {
   PANEL_WALLPAPER_TYPES,
   PORTABLE_EXPORT_FORMAT,
   PREFERENCES_SCHEMA_VERSION,
-  PRICING_BASES,
   QUOTA_DISPLAY_MODES,
   QUOTA_MOUNTS,
   SPEED_STYLES,
@@ -150,14 +148,7 @@ export function validateBarColors(value) {
   return out;
 }
 
-export function validateFxRate(value) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0.0001 || value > 10000) {
-    throw new Error('Invalid fxRate preference');
-  }
-  return Math.round(value * 10000) / 10000;
-}
-
-// Declarative schema for all 6 settings groups.
+// Declarative schema for all 5 settings groups.
 export const PREFERENCE_DEFS = Object.freeze({
   // 1) general (常规与外观)
   language: { group: 'general', section: 'appearance', default: DEFAULT_LANGUAGE, portable: true, validate: validateLanguage },
@@ -190,28 +181,21 @@ export const PREFERENCE_DEFS = Object.freeze({
   turnFooter: { group: 'bar', section: 'extras', default: true, portable: true, validate: (v) => assertBoolean(v, 'turnFooter') },
   liveSessions: { group: 'bar', section: 'extras', default: true, portable: true, validate: (v) => assertBoolean(v, 'liveSessions') },
   barGithub: { group: 'bar', section: 'extras', default: false, portable: true, validate: (v) => assertBoolean(v, 'barGithub') },
+  dubiasContextShortcut: { group: 'bar', section: 'extras', default: false, portable: true, validate: (v) => assertBoolean(v, 'dubiasContextShortcut') },
 
-  // 3) usage (用量与费用)
-  defaultRange: { group: 'usage', section: 'stats', default: 'cycle', portable: true, validate: (v) => assertEnum(v, USAGE_TIME_RANGES, 'defaultRange') },
+  // 3) usage (用量与额度)
+  defaultRange: { group: 'usage', section: 'stats', default: '7d', portable: true, validate: (v) => assertEnum(v, USAGE_TIME_RANGES, 'defaultRange') },
   usageScope: { group: 'usage', section: 'stats', default: 'local', portable: true, validate: (v) => assertEnum(v, USAGE_SCOPES, 'usageScope') },
   tokenUnit: { group: 'usage', section: 'stats', default: 'short', portable: true, validate: (v) => assertEnum(v, TOKEN_UNITS, 'tokenUnit') },
   maskProjectNames: { group: 'usage', section: 'stats', default: false, portable: true, validate: (v) => assertBoolean(v, 'maskProjectNames') },
-  estimatedCost: { group: 'usage', section: 'cost', default: true, portable: true, validate: (v) => assertBoolean(v, 'estimatedCost') },
-  currency: { group: 'usage', section: 'cost', default: 'USD', portable: true, validate: (v) => assertEnum(v, CURRENCIES, 'currency') },
-  fxRate: { group: 'usage', section: 'cost', default: 7.2, portable: true, validate: validateFxRate },
-  pricingBasis: { group: 'usage', section: 'cost', default: 'custom', portable: true, validate: (v) => assertEnum(v, PRICING_BASES, 'pricingBasis') },
   quotaFetch: { group: 'usage', section: 'quota', default: true, portable: true, validate: (v) => assertBoolean(v, 'quotaFetch') },
   quotaForecast: { group: 'usage', section: 'quota', default: true, portable: true, validate: (v) => assertBoolean(v, 'quotaForecast') },
   overviewQuotaStrip: { group: 'usage', section: 'quota', default: true, portable: true, validate: (v) => assertBoolean(v, 'overviewQuotaStrip') },
 
-  // 4) model (模型检测)
-  dubiasEnabled: { group: 'model', section: 'detection', default: true, portable: true, validate: (v) => assertBoolean(v, 'dubiasEnabled') },
-  dubiasContextShortcut: { group: 'model', section: 'detection', default: false, portable: true, validate: (v) => assertBoolean(v, 'dubiasContextShortcut') },
-
-  // 5) accounts (账号管理 — opt-in default-off)
+  // 4) accounts (账号管理 — opt-in default-off)
   accountSwitcher: { group: 'accounts', section: 'localAccounts', default: false, portable: false, validate: (v) => assertBoolean(v, 'accountSwitcher') },
 
-  // 6) system (系统与维护)
+  // 5) system (系统与维护)
   autoRelaunchDebug: { group: 'system', section: 'debug', default: false, portable: false, validate: (v) => assertBoolean(v, 'autoRelaunchDebug') },
   autoCheckUpdates: { group: 'system', section: 'updates', default: false, portable: true, validate: (v) => assertBoolean(v, 'autoCheckUpdates') },
 });

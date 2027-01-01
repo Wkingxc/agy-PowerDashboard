@@ -42,7 +42,6 @@ import {
   buildNativeI18nPayload,
   buildOverviewPayload,
   buildPreferencesPayload,
-  buildPricingPayload,
   buildRelaunchDebugPayload,
   buildRequestLogsPayload,
   buildSessionAuditPayload,
@@ -98,9 +97,9 @@ test('manifests: plugin.json and sidecar.json adhere to Antigravity Desktop cont
   assert.equal(pkg.devDependencies, undefined);
 });
 
-test('constants: 6 tabs and 6 settings groups match unified UI contract', () => {
-  assert.deepEqual(constants.PANEL_TABS, ['overview', 'session', 'requests', 'quota', 'prices', 'settings']);
-  assert.deepEqual(constants.SETTINGS_GROUPS, ['general', 'bar', 'usage', 'model', 'accounts', 'system']);
+test('constants: 6 tabs (including top-level fingerprint) and 5 settings groups match unified UI contract', () => {
+  assert.deepEqual(constants.PANEL_TABS, ['overview', 'session', 'requests', 'quota', 'fingerprint', 'settings']);
+  assert.deepEqual(constants.SETTINGS_GROUPS, ['general', 'bar', 'usage', 'accounts', 'system']);
   assert.deepEqual(constants.BAR_CARDS, ['speed', 'context', 'cache', 'quota']);
   assert.equal(constants.PANEL_THEMES.length, 6);
 });
@@ -135,7 +134,6 @@ test('paths: cross-platform path resolution and legacy antigravity-pulse discove
   assert.ok(legacy.usageDir.endsWith('usage-v1'));
   assert.ok(legacy.historyDir.endsWith('history-v1'));
   assert.ok(legacy.insightsDir.endsWith('insights-cache-v1'));
-  assert.ok(legacy.pricingCatalogFile.endsWith('pricing-catalog-v1.json'));
   assert.ok(legacy.quotaSnapshotsFile.endsWith('quota-snapshots-v1.json'));
 
   const discovered = discoverLegacyPulse({
@@ -161,7 +159,7 @@ test('preferences-schema: fork defaults, validation, diffing, portable export/im
   assert.equal(defaults.contextChipMode, 'label');
   assert.equal(defaults.cacheChipMode, 'tokens');
   assert.equal(defaults.inlineCacheHit, false);
-  assert.equal(defaults.defaultRange, 'cycle');
+  assert.equal(defaults.defaultRange, '7d');
   assert.equal(defaults.autoCheckUpdates, false);
   assert.equal(defaults.accountSwitcher, false);
   assert.equal(defaults.hostMenuPatchDesired, false);
@@ -173,13 +171,13 @@ test('preferences-schema: fork defaults, validation, diffing, portable export/im
   }
 
   // Diff & resetGroupPatch
-  const modified = { ...defaults, currency: 'CNY', fxRate: 7.35, quotaDisplay: 'both' };
-  assert.deepEqual(diffFromDefaults(modified).sort(), ['currency', 'fxRate', 'quotaDisplay']);
+  const modified = { ...defaults, defaultRange: '30d', tokenUnit: 'zh', quotaDisplay: 'both' };
+  assert.deepEqual(diffFromDefaults(modified).sort(), ['defaultRange', 'quotaDisplay', 'tokenUnit']);
   assert.equal(countModified(modified), 3);
 
   const usageReset = resetGroupPatch('usage');
-  assert.equal(usageReset.currency, 'USD');
-  assert.equal(usageReset.fxRate, 7.2);
+  assert.equal(usageReset.defaultRange, '7d');
+  assert.equal(usageReset.tokenUnit, 'short');
 
   // Validation rejects invalid patches
   assert.throws(() => validatePreferencesPatch({}), /Empty/);
@@ -187,7 +185,6 @@ test('preferences-schema: fork defaults, validation, diffing, portable export/im
   assert.throws(() => validatePreferencesPatch({ barOrder: ['speed', 'context'] }), /barOrder/);
   assert.throws(() => validatePreferencesPatch({ barHidden: ['speed', 'context', 'cache', 'quota'] }), /barHidden/);
   assert.throws(() => validatePreferencesPatch({ barColors: { speed: 'not-a-color' } }), /barColors/);
-  assert.throws(() => validatePreferencesPatch({ fxRate: -1 }), /fxRate/);
 
   // Portable export/import strips non-portable keys and downgrades custom wallpaper
   const withCustom = {
@@ -244,26 +241,26 @@ test('PreferencesStore: atomic write, read cache, and resetGroup', async () => {
     assert.equal(initial.revision, 0);
     assert.equal(initial.quotaDisplay, 'weekly');
 
-    const updated = await store.set({ language: 'en', currency: 'CNY', fxRate: 7.25 });
+    const updated = await store.set({ language: 'en', defaultRange: '30d', tokenUnit: 'zh' });
     assert.equal(updated.language, 'en');
-    assert.equal(updated.currency, 'CNY');
-    assert.equal(updated.fxRate, 7.25);
+    assert.equal(updated.defaultRange, '30d');
+    assert.equal(updated.tokenUnit, 'zh');
     assert.ok(updated.revision > 0);
 
     const reread = await store.get();
     assert.equal(reread.language, 'en');
-    assert.equal(reread.currency, 'CNY');
+    assert.equal(reread.defaultRange, '30d');
 
     const afterReset = await store.resetGroup('usage');
-    assert.equal(afterReset.currency, DEFAULT_PREFERENCES.currency);
+    assert.equal(afterReset.defaultRange, DEFAULT_PREFERENCES.defaultRange);
     assert.equal(afterReset.language, 'en');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test('api-contract: all 14 routes, loopback check, and payload builders', () => {
-  assert.equal(API_ROUTE_LIST.length, 14);
+test('api-contract: all 13 routes, loopback check, and payload builders', () => {
+  assert.equal(API_ROUTE_LIST.length, 13);
   for (const route of API_ROUTE_LIST) {
     assert.ok(API_META[route], `missing API_META for ${route}`);
     assert.ok(Array.isArray(API_META[route].methods) && API_META[route].methods.length > 0);
@@ -281,8 +278,7 @@ test('api-contract: all 14 routes, loopback check, and payload builders', () => 
     buildSessionsPayload({ sessions: [] }),
     buildSessionAuditPayload({ sessionId: 's1' }),
     buildRequestLogsPayload({ rows: [] }),
-    buildPricingPayload({ currency: 'CNY' }),
-    buildDubiasPayload({ enabled: true }),
+    buildDubiasPayload({ enabled: true, models: [{ id: 'm1', label: 'Model 1', family: 'Gemini' }] }),
     buildPreferencesPayload({ preferences: DEFAULT_PREFERENCES, modifiedKeys: [] }),
     buildAccountsPayload({ enabled: false, accounts: [{ id: 'hidden' }] }),
     buildNativeI18nPayload({ nativeChineseActive: true }),
@@ -297,14 +293,14 @@ test('api-contract: all 14 routes, loopback check, and payload builders', () => 
     assert.equal(payload.ok, true);
   }
 
-  const overview = buildOverviewPayload({ range: 'cycle', integrity: { coverage: 1 }, heatmap: [], topActivity: { skills: ['a'], tools: [], commands: [] } });
-  assert.equal(overview.range, 'cycle');
+  const overview = buildOverviewPayload({ range: '7d', integrity: { coverage: 1 }, heatmap: [], topActivity: { skills: ['a'], tools: [], commands: [] } });
+  assert.equal(overview.range, '7d');
   assert.deepEqual(overview.topActivity.skills, ['a']);
   assert.equal(overview.integrity.coverage, 1);
 
-  const migrated = buildMigratePayload({ legacyFound: true, dataCopied: { usageFiles: 12, historyFiles: 4, pricingCatalog: true } });
+  const migrated = buildMigratePayload({ legacyFound: true, dataCopied: { usageFiles: 12, historyFiles: 4, quotaSnapshots: true } });
   assert.equal(migrated.dataCopied.usageFiles, 12);
-  assert.equal(migrated.dataCopied.pricingCatalog, true);
+  assert.equal(migrated.dataCopied.quotaSnapshots, true);
 
   const dubiasManual = buildDubiasPayload({ enabled: true, manualFallback: { challenges: [{ prompt: 'p1' }] } });
   assert.equal(dubiasManual.manualFallback.challenges.length, 1);
@@ -371,7 +367,7 @@ test('i18n: trilingual locale parity, interpolation, and resolution', () => {
   }
 
   const tr = createTranslator('en');
-  assert.equal(tr.t('prices.title', { currency: 'USD' }), 'Price per 1M Tokens (USD)');
+  assert.equal(tr.t('nav.fingerprint'), 'Fingerprint');
   assert.equal(tr.t('dubias.sampling', { step: 2 }), 'Sampling 2 / 3');
   assert.equal(getLocaleBundle('zh-TW').language, 'zh-TW');
 });

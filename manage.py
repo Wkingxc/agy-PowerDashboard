@@ -46,8 +46,8 @@ KNOWN_PREFERENCE_KEYS = frozenset({
     "quotaMount", "barOrder", "barHidden", "contextChipMode", "cacheChipMode",
     "quotaDisplay", "speedStyle", "inlineCacheHit", "cacheHitTone", "cacheHitTiers",
     "barColors", "turnFooter", "liveSessions", "barGithub", "defaultRange", "usageScope",
-    "tokenUnit", "maskProjectNames", "estimatedCost", "currency", "fxRate", "pricingBasis",
-    "quotaFetch", "quotaForecast", "overviewQuotaStrip", "dubiasEnabled",
+    "tokenUnit", "maskProjectNames",
+    "quotaFetch", "quotaForecast", "overviewQuotaStrip",
     "dubiasContextShortcut", "accountSwitcher", "autoRelaunchDebug", "autoCheckUpdates",
 })
 MAX_WALLPAPER_BYTES = 8 * 1024 * 1024
@@ -237,7 +237,6 @@ def cmd_migrate(paths: dict[str, Path], force: bool = False) -> dict:
         "usageFiles": _copy_tree_non_destructive(legacy_data_dir / "usage-v1", data_dir / "usage-v1"),
         "historyFiles": _copy_tree_non_destructive(legacy_data_dir / "history-v1", data_dir / "history-v1"),
         "insightsFiles": _copy_tree_non_destructive(legacy_data_dir / "insights-cache-v1", data_dir / "insights-cache-v1"),
-        "pricingCatalog": _copy_file_if_missing(legacy_data_dir / "pricing-catalog-v1.json", data_dir / "pricing-catalog-v1.json"),
         "quotaSnapshots": _copy_file_if_missing(legacy_data_dir / "quota-snapshots-v1.json", data_dir / "quota-snapshots-v1.json"),
         "settings": False,
     }

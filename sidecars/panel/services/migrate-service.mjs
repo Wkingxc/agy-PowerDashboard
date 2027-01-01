@@ -144,7 +144,6 @@ export class MigrateService {
         usageFiles: 0,
         historyFiles: 0,
         insightsFiles: 0,
-        pricingCatalog: false,
         quotaSnapshots: false,
         settings: false,
       },
@@ -181,7 +180,6 @@ export class MigrateService {
       usageFiles: 0,
       historyFiles: 0,
       insightsFiles: 0,
-      pricingCatalog: false,
       quotaSnapshots: false,
       settings: false,
     };
@@ -191,10 +189,6 @@ export class MigrateService {
     dataCopied.historyFiles = await copyDirTreeNonDestructive(legacy.historyDir, join(this.targetPaths.dataDir, 'history-v1'));
     dataCopied.insightsFiles = await copyDirTreeNonDestructive(legacy.insightsDir, join(this.targetPaths.dataDir, 'insights-cache-v1'));
 
-    dataCopied.pricingCatalog = await copyFileIfMissing(
-      legacy.pricingCatalogFile,
-      join(this.targetPaths.dataDir, 'pricing-catalog-v1.json'),
-    );
     dataCopied.quotaSnapshots = await copyFileIfMissing(
       legacy.quotaSnapshotsFile,
       join(this.targetPaths.dataDir, 'quota-snapshots-v1.json'),

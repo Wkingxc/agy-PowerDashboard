@@ -11,7 +11,6 @@
     { id: 'general', icon: 'sliders' },
     { id: 'bar', icon: 'gauge' },
     { id: 'usage', icon: 'chart' },
-    { id: 'model', icon: 'pulse' },
     { id: 'accounts', icon: 'users' },
     { id: 'system', icon: 'wrench' },
   ];
@@ -110,9 +109,10 @@
     ] },
     { key: 'cacheHitTiers', group: 'bar', section: 'colors', kind: 'switch', kw: 'cache hit tiers 四档 分层色' },
     { key: 'barColors', group: 'bar', section: 'colors', kind: 'barColors', kw: 'colors swatch custom 配色 颜色' },
-    { key: 'turnFooter', group: 'bar', section: 'extras', kind: 'switch', kw: 'turn footer 遥测脚注' },
+    { key: 'turnFooter', group: 'bar', section: 'extras', kind: 'switch', kw: 'turn footer 遥测脚注 回复底部' },
     { key: 'liveSessions', group: 'bar', section: 'extras', kind: 'switch', kw: 'live sessions 活跃会话气泡' },
     { key: 'barGithub', group: 'bar', section: 'extras', kind: 'switch', kw: 'github link 仓库链接' },
+    { key: 'dubiasContextShortcut', group: 'bar', section: 'extras', kind: 'switch', kw: 'dubias fingerprint shortcut 上下文浮窗指纹入口' },
 
     // 3. usage
     { key: 'defaultRange', group: 'usage', section: 'stats', kind: 'select', kw: 'default range 24h 7d 1m all 时间范围', options: [
@@ -130,29 +130,15 @@
       { v: 'zh', zh: '中文单位（万 / 亿）', en: 'Chinese (万 / 亿)' },
       { v: 'exact', zh: '精确整数', en: 'Exact Integer' },
     ] },
-    { key: 'maskProjectNames', group: 'usage', section: 'stats', kind: 'switch', kw: 'mask project names 隐藏项目名称 脱敏' },
-    { key: 'estimatedCost', group: 'usage', section: 'cost', kind: 'switch', kw: 'estimated cost 估算费用' },
-    { key: 'currency', group: 'usage', section: 'cost', kind: 'select', req: 'estimatedCost', kw: 'currency usd cny 货币 美元 人民币', options: [
-      { v: 'USD', zh: '美元 (USD $)', en: 'USD ($)' },
-      { v: 'CNY', zh: '人民币 (CNY ¥)', en: 'CNY (¥)' },
-    ] },
-    { key: 'fxRate', group: 'usage', section: 'cost', kind: 'number', req: 'estimatedCost', kw: 'fx rate exchange 汇率' },
-    { key: 'pricingBasis', group: 'usage', section: 'cost', kind: 'select', req: 'estimatedCost', kw: 'pricing basis custom official 计价口径', options: [
-      { v: 'custom', zh: '自定义优先', en: 'Custom First' },
-      { v: 'official', zh: '严格官方价', en: 'Official Only' },
-    ] },
+    { key: 'maskProjectNames', group: 'usage', section: 'stats', kind: 'switch', kw: 'mask project names 隐藏会话名称 脱敏' },
     { key: 'quotaFetch', group: 'usage', section: 'quota', kind: 'switch', kw: 'quota fetch 后台拉取额度' },
     { key: 'quotaForecast', group: 'usage', section: 'quota', kind: 'switch', kw: 'quota forecast 耗尽预测' },
     { key: 'overviewQuotaStrip', group: 'usage', section: 'quota', kind: 'switch', kw: 'overview quota strip 概览额度条' },
 
-    // 4. model
-    { key: 'dubiasEnabled', group: 'model', section: 'detection', kind: 'switch', kw: 'dubias model fingerprint 模型指纹检测' },
-    { key: 'dubiasContextShortcut', group: 'model', section: 'detection', kind: 'switch', req: 'dubiasEnabled', kw: 'dubias context shortcut 上下文浮窗快捷入口' },
-
-    // 5. accounts
+    // 4. accounts
     { key: 'accountSwitcher', group: 'accounts', section: 'localAccounts', kind: 'switch', kw: 'account switcher 账号切换 本机手动' },
 
-    // 6. system
+    // 5. system
     { key: 'autoRelaunchDebug', group: 'system', section: 'debug', kind: 'switch', kw: 'debug port relaunch 调试端口 重启' },
     { key: 'autoCheckUpdates', group: 'system', section: 'updates', kind: 'switch', kw: 'updates check 自动检查更新 版本' },
   ];
@@ -363,76 +349,6 @@
     return '';
   }
 
-  function renderDubiasCard(st, isEn) {
-    const esc = APD.icons.esc;
-    const prefs = st.preferences;
-    const d = st.dubias || {};
-    const job = d.job || null;
-    const busy = Boolean(job && job.busy);
-    const result = job && job.result;
-    const step = (job && Number(job.step)) || 0;
-    const targetLabel = d.target
-      ? [d.target.model, d.target.tier].filter(Boolean).join(' · ')
-      : (st.metrics && st.metrics.model) || (isEn ? 'Active Antigravity Model' : '当前活跃模型');
-    const manual = st.dubiasManual || { challenges: null, answers: ['', '', ''], result: null, error: null };
-
-    const progressText = busy
-      ? (step ? APD.i18n.t('dubias.sampling', { step: step }) : APD.i18n.t('dubias.loadingBank'))
-      : job && job.error
-        ? String(job.error)
-        : result && result.decision
-          ? APD.i18n.t('dubias.decision.' + result.decision, null, result.decision)
-          : '';
-
-    const activeResult = result || manual.result;
-
-    let html = '<section class="pref-section"><div class="section-label">' + (isEn ? 'Run Detection' : '运行检测') + '</div>' +
-      '<div class="sheet">' +
-      '<div class="option"><div><b>' + esc(targetLabel) + '</b>' +
-      '<small>' + (isEn ? 'Uses 3 lightweight isolated numeric probes. Consumes a small amount of quota.' : '发送 3 次独立数字采样请求，会消耗少量额度。') + '</small></div>' +
-      '<button type="button" class="' + (busy ? 'pill' : 'primary') + '" data-dubias-action="' + (busy ? 'stop' : 'start') + '"' + (!prefs.dubiasEnabled ? ' disabled' : '') + '>' +
-      esc(busy ? APD.i18n.t('dubias.stop') : APD.i18n.t('dubias.start')) + '</button></div>';
-
-    if (progressText) {
-      html += '<div class="option"><div aria-live="polite"><b>' + esc(progressText) + '</b>' +
-        '<small>' + (d.bank && d.bank.date ? (isEn ? 'Reference bank: ' : '参考库日期：') + esc(d.bank.date) : '') +
-        (result ? ' · ' + (isEn ? 'Valid samples: ' : '有效样本：') + esc(String(result.used || 0)) + ' / 3' : '') + '</small></div>' +
-        (busy ? '<div class="detect-steps">' + [1, 2, 3].map(function (n) { return '<i class="' + (n <= step ? 'done' : '') + '"></i>'; }).join('') + '</div>' : '') +
-        '</div>';
-    }
-
-    if (activeResult && Array.isArray(activeResult.rows) && activeResult.rows.length) {
-      html += '<div class="detect-results"><div><small>' + esc(APD.i18n.t('dubias.candidate')) + '</small><small>' + esc(APD.i18n.t('dubias.score')) + '</small><small>' + esc(APD.i18n.t('dubias.weight')) + '</small></div>' +
-        activeResult.rows.slice(0, 5).map(function (r) {
-          const prob = Number.isFinite(Number(r.probability)) ? (Number(r.probability) * 100).toFixed(1) + '%' : '—';
-          return '<div><b>' + esc(r.name || r.model) + '</b><span>' + (Number.isFinite(Number(r.score)) ? Number(r.score).toFixed(3) : '—') + '</span><span>' + prob + '</span></div>';
-        }).join('') + '</div>';
-    }
-
-    html += '<div class="option"><small>' + esc(APD.i18n.t('dubias.privacyNote')) + '</small></div>';
-
-    // Expandable Manual Fallback
-    html += '<details class="manual-fallback"' + (manual.challenges ? ' open' : '') + '>' +
-      '<summary><span>' + (isEn ? 'Manual Fallback (Offline / Custom Scoring)' : '手动回退模式（离线 / 粘贴回答本机评分）') + '</span>' + APD.icons.icon('chevron', 15) + '</summary>' +
-      '<div class="manual-fallback-body">' +
-      '<div class="actions"><button type="button" class="pill" data-dubias-manual-gen>' + (isEn ? 'Generate 3 Numeric Prompts' : '生成 3 道数字题') + '</button></div>';
-
-    if (Array.isArray(manual.challenges) && manual.challenges.length) {
-      manual.challenges.forEach(function (ch, idx) {
-        const promptText = typeof ch === 'string' ? ch : (ch.prompt || '');
-        html += '<div class="challenge-box">' +
-          '<div class="line"><b>#' + (idx + 1) + '</b><button type="button" class="pill" data-copy-text="' + esc(promptText) + '">' + esc(APD.i18n.t('common.copy')) + '</button></div>' +
-          '<small class="mono">' + esc(promptText) + '</small>' +
-          '<textarea data-dubias-ans="' + idx + '" placeholder="' + (isEn ? 'Paste model reply here…' : '将模型回复粘贴到此处…') + '">' + esc(manual.answers[idx] || '') + '</textarea>' +
-          '</div>';
-      });
-      html += '<div class="actions"><button type="button" class="primary" data-dubias-manual-score>' + (isEn ? 'Score Locally' : '本机评分') + '</button>' +
-        (manual.error ? '<small class="bad">' + esc(manual.error) + '</small>' : '') + '</div>';
-    }
-    html += '</div></details></div></section>';
-    return html;
-  }
-
   function renderAccountsCard(st, isEn) {
     const esc = APD.icons.esc;
     const prefs = st.preferences;
@@ -604,9 +520,6 @@
     }
 
     // Group-specific interactive panels
-    if (mode === 'group' && st.settingsGroup === 'model') {
-      pane += renderDubiasCard(st, isEn);
-    }
     if (mode === 'group' && st.settingsGroup === 'accounts') {
       pane += renderAccountsCard(st, isEn);
     }

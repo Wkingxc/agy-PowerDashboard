@@ -136,8 +136,6 @@ export function platformPaths({
     preferencesFile,
     dataDir,
     wallpaperDir: join(appStateDir, 'wallpapers'),
-    pricingFile: join(appStateDir, 'pricing-overrides.json'),
-    pricingCacheFile: join(dataDir, 'pricing-official-cache.json'),
     dubiasCacheDir: join(dataDir, 'dubias'),
     accountsDir: join(appStateDir, 'accounts'),
     migrationSentinelFile: join(dataDir, '.migrated-from-pulse-v1.json'),
@@ -164,7 +162,6 @@ export function legacyPulsePaths({
     usageDir: join(dataDir, 'usage-v1'),
     historyDir: join(dataDir, 'history-v1'),
     insightsDir: join(dataDir, 'insights-cache-v1'),
-    pricingCatalogFile: join(dataDir, 'pricing-catalog-v1.json'),
     quotaSnapshotsFile: join(dataDir, 'quota-snapshots-v1.json'),
     wallpaperFile: join(dataDir, 'wallpaper'),
     pluginInstallDir: join(home, '.gemini', 'config', 'plugins', LEGACY_PLUGIN_ID),
@@ -179,7 +176,6 @@ export function discoverLegacyPulse(options = {}) {
   const hasUsageDir = existsSync(legacy.usageDir);
   const hasHistoryDir = existsSync(legacy.historyDir);
   const hasInsightsDir = existsSync(legacy.insightsDir);
-  const hasPricingCatalog = existsSync(legacy.pricingCatalogFile);
   const hasQuotaSnapshots = existsSync(legacy.quotaSnapshotsFile);
   const hasWallpaper = existsSync(legacy.wallpaperFile);
   const hasPluginInstall = existsSync(legacy.pluginInstallDir);
@@ -193,7 +189,6 @@ export function discoverLegacyPulse(options = {}) {
       usageDir: hasUsageDir,
       historyDir: hasHistoryDir,
       insightsDir: hasInsightsDir,
-      pricingCatalog: hasPricingCatalog,
       quotaSnapshots: hasQuotaSnapshots,
       wallpaper: hasWallpaper,
       pluginInstall: hasPluginInstall,

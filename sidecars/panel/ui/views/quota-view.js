@@ -163,26 +163,30 @@
 
     // Period local usage + Full-quota projection
     const usedTokens = Number(totals.inputTokens || 0) + Number(totals.outputTokens || 0);
-    const estCost = Number(totals.estimatedCostUsd || 0);
+    const cachedTok = Number(totals.cachedTokens || 0);
+    const hitRate = totals.cacheHitRate != null
+      ? Number(totals.cacheHitRate)
+      : (Number(totals.inputTokens || 0) > 0 ? cachedTok / Number(totals.inputTokens) : null);
+    const reqCount = Number(totals.requests || 0);
     const wRem = q.weeklyPercent != null ? Number(q.weeklyPercent) : null;
     const wUsed = wRem != null ? Math.max(0, 100 - wRem) : null;
-    const projectedCost = wUsed && wUsed > 1 && estCost > 0 ? (estCost / (wUsed / 100)) : null;
     const projectedTokens = wUsed && wUsed > 1 && usedTokens > 0 ? (usedTokens / (wUsed / 100)) : null;
+    const projectedReqs = wUsed && wUsed > 1 && reqCount > 0 ? Math.round(reqCount / (wUsed / 100)) : null;
 
     html += '<section class="pair">' +
       '<div class="sheet box">' +
       '<div class="line"><b>' + (isEn ? 'Current Cycle Local Usage' : '本周期本机累计用量') + '</b><small>' + esc(st.range) + '</small></div>' +
       '<div class="kv-list">' +
-      '<div class="kv-row"><span>' + esc(APD.i18n.t('overview.requests')) + '</span><b>' + Number(totals.requests || 0).toLocaleString() + '</b></div>' +
+      '<div class="kv-row"><span>' + esc(APD.i18n.t('overview.requests')) + '</span><b>' + reqCount.toLocaleString() + '</b></div>' +
       '<div class="kv-row"><span>' + esc(APD.i18n.t('overview.totalTokens')) + '</span><b>' + APD.i18n.fmtTokens(usedTokens) + '</b></div>' +
-      '<div class="kv-row"><span>' + esc(APD.i18n.t('overview.estimatedCost')) + '</span><b>' + APD.i18n.fmtCost(estCost, prefs) + '</b></div>' +
+      '<div class="kv-row"><span>' + esc(APD.i18n.t('overview.cacheHitRate')) + '</span><b>' + APD.i18n.fmtPct(hitRate) + ' · ' + APD.i18n.fmtTokens(cachedTok) + '</b></div>' +
       '</div></div>' +
 
       '<div class="sheet box">' +
       '<div class="line"><b>' + (isEn ? 'Full-Quota Projection' : '满额等效推算') + '</b><small>' + (prefs.quotaForecast ? (isEn ? 'Enabled' : '预测已开启') : (isEn ? 'Disabled' : '已关闭')) + '</small></div>' +
       '<div class="kv-list">' +
       '<div class="kv-row"><span>' + (isEn ? 'Projected 100% Tokens' : '100% 额度等效 Token') + '</span><b>' + (projectedTokens ? APD.i18n.fmtTokens(projectedTokens) : '—') + '</b></div>' +
-      '<div class="kv-row"><span>' + (isEn ? 'Projected 100% Value' : '100% 额度等效费用') + '</span><b>' + (projectedCost ? APD.i18n.fmtCost(projectedCost, prefs) : '—') + '</b></div>' +
+      '<div class="kv-row"><span>' + (isEn ? 'Projected 100% Requests' : '100% 额度等效请求') + '</span><b>' + (projectedReqs ? projectedReqs.toLocaleString() : '—') + '</b></div>' +
       '<div class="kv-row"><span>' + esc(APD.i18n.t('quota.forecast')) + '</span><b>' + esc(formatForecast(q.forecast, isEn)) + '</b></div>' +
       '</div></div></section>';
 

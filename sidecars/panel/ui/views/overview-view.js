@@ -1,5 +1,6 @@
-// Overview tab view: range selector, quota strip, 3 KPI sparkline cards,
-// collapsible integrity card, 7x48 heatmap, donuts, project strips, model table & top activity.
+// Overview tab view: range selector (24h/7d/1m/all), quota strip, 3 KPI sparkline cards,
+// collapsible integrity card, cohesive 4-range activity heatmap, token donuts,
+// session usage strips (titles + hover IDs), model breakdown table & top activity.
 (function () {
   'use strict';
   const APD = (window.APD = window.APD || {});
@@ -53,7 +54,7 @@
     const c = 2 * Math.PI * r;
     const total = items.reduce(function (s, x) { return s + (Number(x.value) || 0); }, 0);
     let offset = 0;
-    const arcs = items.map(function (item, idx) {
+    const arcs = items.map(function (item) {
       const v = Number(item.value) || 0;
       const len = total > 0 ? (v / total) * c : 0;
       const dash = len.toFixed(2) + ' ' + c.toFixed(2);
@@ -73,7 +74,7 @@
 
   function maskName(name, masked, idx) {
     if (!masked) return name || '—';
-    return 'Project #' + (idx + 1);
+    return 'Session #' + (idx + 1);
   }
 
   function toPercent(v) {
@@ -87,6 +88,7 @@
     comfortable: '充裕',
     moderate: '适中',
     normal: '适中',
+    steady: '适中',
     fast: '偏快',
     high: '偏快',
     critical: '告急',
@@ -99,7 +101,7 @@
     if (isEn) return s;
     const low = s.trim().toLowerCase();
     if (PACE_ZH[low]) return PACE_ZH[low];
-    return s.replace(/\b(relaxed|comfortable|moderate|normal|fast|high|critical|exhausted|idle)\b/gi, function (m) {
+    return s.replace(/\b(relaxed|comfortable|moderate|normal|steady|fast|high|critical|exhausted|idle)\b/gi, function (m) {
       return PACE_ZH[m.toLowerCase()] || m;
     });
   }
@@ -117,94 +119,138 @@
   }
 
   function renderHeatmap(st, ov, isEn) {
-    const metric = st.heatmapMetric || 'tokens';
+    const metric = st.heatmapMetric === 'requests' ? 'requests' : 'tokens';
     const esc = APD.icons.esc;
-    const prefs = st.preferences;
     const raw = Array.isArray(ov.heatmap) && ov.heatmap.length ? ov.heatmap : [];
 
     const valOf = function (entry) {
       if (!entry || typeof entry !== 'object') return Number(entry || 0);
-      if (metric === 'requests') return Number(entry.requests || 0);
-      if (metric === 'cost') return Number(entry.costUsd || entry.cost || 0);
-      return Number(entry.tokens || entry.value || 0);
+      return metric === 'requests' ? Number(entry.requests || 0) : Number(entry.tokens || entry.value || 0);
     };
     const fmtVal = function (v) {
-      if (metric === 'cost') return APD.i18n.fmtCost(v, prefs);
       if (metric === 'requests') return Number(v || 0).toLocaleString() + (isEn ? ' reqs' : ' 次请求');
+      return APD.i18n.fmtTokens(v);
+    };
+    const fmtShortVal = function (v) {
+      if (!(v > 0)) return '—';
+      if (metric === 'requests') return Number(v).toLocaleString();
       return APD.i18n.fmtTokens(v);
     };
     const lvlOf = function (v, maxVal) {
       if (!(v > 0)) return 0;
       const ratio = v / Math.max(1e-9, maxVal);
-      return ratio > 0.75 ? 4 : ratio > 0.45 ? 3 : ratio > 0.18 ? 2 : 1;
+      return ratio > 0.72 ? 4 : ratio > 0.42 ? 3 : ratio > 0.16 ? 2 : 1;
     };
 
     const kind = raw[0] && typeof raw[0] === 'object' ? raw[0].kind : '';
     const maxVal = Math.max.apply(null, raw.map(valOf).concat([0]));
     const activeCount = raw.filter(function (x) { return valOf(x) > 0; }).length;
+    const peakText = maxVal > 0 ? (isEn ? 'Peak ' : '峰值 ') + fmtVal(maxVal) : (isEn ? 'No activity' : '暂无活跃');
+    const legendHtml = '<span class="heat-legend">' + (isEn ? 'Less' : '少') +
+      '<i data-lvl="0"></i><i data-lvl="1"></i><i data-lvl="2"></i><i data-lvl="3"></i><i data-lvl="4"></i>' +
+      (isEn ? 'More' : '多') + '</span>';
+
     let subtitle = '';
     let bodyHtml = '';
+    let leftAxis = '';
+    let rightAxis = '';
 
     if (kind === 'hour') {
       subtitle = isEn
-        ? 'Past 24 hours · 1 block = 1 hour · ' + activeCount + ' active hours'
-        : '近 24 小时 · 每格 1 小时 · 活跃 ' + activeCount + ' 小时';
-      const cellsHtml = raw.map(function (c) {
+        ? 'Past 24h · 1 tile = 1 hour · ' + activeCount + '/24 active · ' + peakText
+        : '近 24 小时 · 每格 1 小时 · 活跃 ' + activeCount + '/24 小时 · ' + peakText;
+      const cellsHtml = raw.map(function (c, idx) {
         const v = valOf(c);
         const lvl = lvlOf(v, maxVal);
         const tip = (c.date || c.label || '') + ' · ' + fmtVal(v);
-        return '<div class="heat-hour-cell" title="' + esc(tip) + '">' +
+        const showTick = idx === 0 || idx === raw.length - 1 || (c.label && c.label.endsWith('00') && Number(c.label.slice(0, 2)) % 4 === 0);
+        const tickLbl = idx === raw.length - 1 ? (isEn ? 'Now' : '现在') : (showTick ? c.label.slice(0, 2) : '');
+        return '<div class="heat-strip-cell" title="' + esc(tip) + '">' +
           '<i data-lvl="' + lvl + '"></i>' +
-          '<span>' + esc(c.label && (c.label.endsWith('00') && Number(c.label.slice(0, 2)) % 4 === 0) ? c.label.slice(0, 2) : '') + '</span>' +
+          '<span>' + esc(tickLbl) + '</span>' +
           '</div>';
       }).join('');
-      bodyHtml = '<div class="heat-hours">' + cellsHtml + '</div>';
-    } else if (kind === 'day-bar') {
+      bodyHtml = '<div class="heat-strip heat-strip-24">' + cellsHtml + '</div>';
+      leftAxis = (raw[0] && raw[0].label) || '24h ago';
+      rightAxis = isEn ? 'Now' : '现在';
+    } else if (kind === 'day-tile' || kind === 'day-bar') {
       const wdNames = isEn ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] : ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
       subtitle = isEn
-        ? 'Past 7 days · 1 bar = 1 day · ' + activeCount + ' active days'
-        : '近 7 天 · 每日活跃量 · 活跃 ' + activeCount + ' 天';
-      const barsHtml = raw.map(function (c) {
+        ? 'Past 7 days · 1 tile = 1 day · ' + activeCount + '/7 active · ' + peakText
+        : '近 7 天 · 每日活跃卡片 · 活跃 ' + activeCount + '/7 天 · ' + peakText;
+      const tilesHtml = raw.map(function (c, idx) {
         const v = valOf(c);
+        const lvl = lvlOf(v, maxVal);
         const pct = maxVal > 0 && v > 0 ? Math.max(8, Math.round((v / maxVal) * 100)) : 0;
-        const wd = wdNames[Number(c.dow) || 0] || '';
-        const tip = (c.date || '') + ' (' + wd + ') · ' + fmtVal(v);
-        return '<div class="heat-day-col" title="' + esc(tip) + '">' +
-          '<span class="heat-day-val">' + esc(v > 0 ? (metric === 'cost' ? APD.i18n.fmtCost(v, prefs) : metric === 'requests' ? String(v) : APD.i18n.fmtTokens(v)) : '') + '</span>' +
-          '<div class="heat-day-track"><i style="height:' + pct + '%"></i></div>' +
-          '<span class="heat-day-lbl">' + esc(c.label || '') + '</span>' +
-          '<small>' + esc(wd) + '</small>' +
+        const wd = idx === raw.length - 1 ? (isEn ? 'Today' : '今天') : (wdNames[Number(c.dow) || 0] || '');
+        const tip = (c.date || '') + ' (' + (wdNames[Number(c.dow) || 0] || '') + ') · ' + fmtVal(v);
+        return '<div class="heat-day-tile" data-lvl="' + lvl + '" title="' + esc(tip) + '">' +
+          '<div class="heat-day-top"><span>' + esc(wd) + '</span><small>' + esc(c.label || '') + '</small></div>' +
+          '<strong class="heat-day-num">' + esc(fmtShortVal(v)) + '</strong>' +
+          '<div class="heat-day-meter"><i style="width:' + pct + '%"></i></div>' +
           '</div>';
       }).join('');
-      bodyHtml = '<div class="heat-days">' + barsHtml + '</div>';
+      bodyHtml = '<div class="heat-day-tiles">' + tilesHtml + '</div>';
+      leftAxis = (raw[0] && raw[0].date) || '';
+      rightAxis = (raw.length && raw[raw.length - 1].date) || (isEn ? 'Today' : '今天');
+    } else if (kind === 'day-strip') {
+      subtitle = isEn
+        ? 'Past 30 days · 1 tile = 1 day · ' + activeCount + '/30 active · ' + peakText
+        : '近 1 个月 · 每格 1 天 · 活跃 ' + activeCount + '/30 天 · ' + peakText;
+      const cellsHtml = raw.map(function (c, idx) {
+        const v = valOf(c);
+        const lvl = lvlOf(v, maxVal);
+        const tip = (c.date || c.label || '') + ' · ' + fmtVal(v);
+        const showTick = idx === 0 || idx === raw.length - 1 || idx % 5 === 0;
+        const tickLbl = idx === raw.length - 1 ? (isEn ? 'Today' : '今天') : (showTick ? (c.label || '').replace('-', '/') : '');
+        return '<div class="heat-strip-cell" title="' + esc(tip) + '">' +
+          '<i data-lvl="' + lvl + '"></i>' +
+          '<span>' + esc(tickLbl) + '</span>' +
+          '</div>';
+      }).join('');
+      bodyHtml = '<div class="heat-strip heat-strip-30">' + cellsHtml + '</div>';
+      leftAxis = (raw[0] && raw[0].date) || '';
+      rightAxis = (raw.length && raw[raw.length - 1].date) || (isEn ? 'Today' : '今天');
     } else {
-      // GitHub-style calendar grid: 7 rows (Mon..Sun), 1 cell = 1 calendar day
+      // Compact fixed-square GitHub-style calendar heatmap (never stretched!) with month header
       const weeks = Math.max(1, Math.ceil(raw.length / 7));
       subtitle = isEn
-        ? '1 cell = 1 day · ' + weeks + ' weeks · ' + activeCount + ' active days'
-        : '每格代表 1 天 · 近 ' + weeks + ' 周 · 活跃 ' + activeCount + ' 天';
+        ? 'All history · 1 square = 1 day · ' + weeks + ' weeks · ' + activeCount + ' active days · ' + peakText
+        : '全部历史 · 每格 1 天 · 近 ' + weeks + ' 周 · 活跃 ' + activeCount + ' 天 · ' + peakText;
+      const monthNamesEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const monthCols = [];
+      let prevMonth = -1;
+      for (let w = 0; w < weeks; w++) {
+        const firstInWeek = raw[w * 7];
+        const m = firstInWeek && firstInWeek.month ? Number(firstInWeek.month) : 0;
+        if (m && m !== prevMonth) {
+          prevMonth = m;
+          monthCols.push(isEn ? (monthNamesEn[m - 1] || '') : (m + '月'));
+        } else {
+          monthCols.push('');
+        }
+      }
+      const monthsHtml = '<div class="heat-cal-months" style="--weeks:' + weeks + '">' +
+        monthCols.map(function (ml) { return '<span>' + esc(ml) + '</span>'; }).join('') +
+        '</div>';
       const cellsHtml = raw.map(function (c) {
         const v = valOf(c);
         const lvl = lvlOf(v, maxVal);
         const tip = (c.date || c.label || '') + ' · ' + fmtVal(v);
         return '<i data-lvl="' + lvl + '" title="' + esc(tip) + '"></i>';
       }).join('');
-      const firstDate = raw[0] && raw[0].date ? raw[0].date : '';
-      const lastDate = raw.length && raw[raw.length - 1].date ? raw[raw.length - 1].date : '';
       const wdCol = isEn
         ? '<span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span>Sun</span>'
         : '<span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span>';
-      bodyHtml = '<div class="heat-cal-wrap">' +
+      bodyHtml = '<div class="heat-cal-tray">' +
+        '<div class="heat-cal-inner">' +
+        '<div class="heat-cal-top-row"><span class="heat-wd-spacer"></span>' + monthsHtml + '</div>' +
+        '<div class="heat-cal-wrap">' +
         '<div class="heat-weekdays">' + wdCol + '</div>' +
         '<div class="heat-cal" style="--weeks:' + weeks + '">' + cellsHtml + '</div>' +
-        '</div>' +
-        '<div class="axis">' +
-        '<span>' + esc(firstDate || (isEn ? 'Earlier' : '较早')) + '</span>' +
-        '<span class="heat-legend">' + (isEn ? 'Less' : '少') +
-        '<i data-lvl="0"></i><i data-lvl="1"></i><i data-lvl="2"></i><i data-lvl="3"></i><i data-lvl="4"></i>' +
-        (isEn ? 'More' : '多') + '</span>' +
-        '<span>' + esc(lastDate || (isEn ? 'Today' : '今天')) + '</span>' +
-        '</div>';
+        '</div></div></div>';
+      leftAxis = (raw[0] && raw[0].date) || (isEn ? 'Earlier' : '较早');
+      rightAxis = (raw.length && raw[raw.length - 1].date) || (isEn ? 'Today' : '今天');
     }
 
     return '<section class="sheet box">' +
@@ -213,9 +259,13 @@
       '<div class="segments" role="group">' +
       '<button type="button" data-ov-heat="tokens" aria-pressed="' + (metric === 'tokens') + '">Token</button>' +
       '<button type="button" data-ov-heat="requests" aria-pressed="' + (metric === 'requests') + '">' + (isEn ? 'Requests' : '请求') + '</button>' +
-      '<button type="button" data-ov-heat="cost" aria-pressed="' + (metric === 'cost') + '">' + (isEn ? 'Cost' : '费用') + '</button>' +
       '</div></div>' +
       bodyHtml +
+      '<div class="axis">' +
+      '<span>' + esc(leftAxis) + '</span>' +
+      legendHtml +
+      '<span>' + esc(rightAxis) + '</span>' +
+      '</div>' +
       '</section>';
   }
 
@@ -238,16 +288,20 @@
     const inputTok = Number(totals.inputTokens || 0);
     const outputTok = Number(totals.outputTokens || 0);
     const cachedTok = Number(totals.cachedTokens || 0);
+    const uncachedTok = totals.uncachedTokens != null
+      ? Number(totals.uncachedTokens)
+      : Math.max(0, inputTok - cachedTok);
     const totalTok = inputTok + outputTok;
     const cacheHit = totals.cacheHitRate != null
       ? Number(totals.cacheHitRate)
       : (inputTok > 0 ? cachedTok / inputTok : null);
-    const estCost = Number(totals.estimatedCostUsd || 0);
-    const savedCost = Number(totals.savedCostUsd || 0);
 
     const reqSeries = daily.map(function (d) { return d.requests || 0; });
     const tokSeries = daily.map(function (d) { return (d.inputTokens || 0) + (d.outputTokens || 0); });
-    const costSeries = daily.map(function (d) { return d.estimatedCostUsd || d.costUsd || 0; });
+    const hitSeries = daily.map(function (d) {
+      const inp = Number(d.inputTokens || 0);
+      return inp > 0 ? Math.round((Number(d.cachedTokens || 0) / inp) * 1000) / 10 : 0;
+    });
 
     // Range bar (4 clean ranges: 24h / 7d / 1m / all)
     const activeRange = normalizeUiRange(st.range);
@@ -287,13 +341,13 @@
       }
     }
 
-    // 3 Airy KPI Cards
+    // 3 Airy KPI Cards (Requests / Total Tokens / Cache Hit Rate)
     html += '<section class="tiles">' +
       '<div class="sheet tile">' +
       '<div class="line"><span>' + esc(APD.i18n.t('overview.requests')) + '</span><i class="tile-icon">' + ico('requests', 16) + '</i></div>' +
       '<strong>' + reqCount.toLocaleString() + '</strong>' +
-      '<div class="sub"><span class="good">' + reqCount + (isEn ? ' usage rows' : ' 条用量') + '</span>' +
-      (integrity.requestErrors ? ' · <span class="bad">' + integrity.requestErrors + (isEn ? ' errors' : ' 次错误') + '</span>' : '') + '</div>' +
+      '<div class="sub"><span class="good">' + reqCount.toLocaleString() + (isEn ? ' usage rows' : ' 条用量记录') + '</span>' +
+      '<br>' + byModel.length + (isEn ? ' models · ' : ' 个模型 · ') + byProject.length + (isEn ? ' sessions' : ' 个会话') + '</div>' +
       sparkSvg(reqSeries) +
       '</div>' +
 
@@ -301,52 +355,48 @@
       '<div class="line"><span>' + esc(APD.i18n.t('overview.totalTokens')) + '</span><i class="tile-icon">' + ico('tokens', 16) + '</i></div>' +
       '<strong>' + APD.i18n.fmtTokens(totalTok) + '</strong>' +
       '<div class="sub">' + APD.i18n.fmtTokens(inputTok) + (isEn ? ' in / ' : ' 输入 / ') + APD.i18n.fmtTokens(outputTok) + (isEn ? ' out' : ' 输出') +
-      '<br>' + esc(APD.i18n.t('overview.cacheHitRate')) + ' <span class="good">' + APD.i18n.fmtPct(cacheHit) + '</span> · ' + APD.i18n.fmtTokens(cachedTok) + '</div>' +
+      '<br>' + (isEn ? 'Uncached ' : '新增输入 ') + APD.i18n.fmtTokens(uncachedTok) + '</div>' +
       sparkSvg(tokSeries) +
       '</div>' +
 
       '<div class="sheet tile">' +
-      '<div class="line"><span>' + esc(APD.i18n.t('overview.estimatedCost')) + '</span><i class="tile-icon">' + ico('cost', 16) + '</i></div>' +
-      '<strong>' + (prefs.estimatedCost ? APD.i18n.fmtCost(estCost, prefs) : '—') + '</strong>' +
-      '<div class="sub">' + (prefs.estimatedCost
-        ? '<span class="saving">' + esc(APD.i18n.t('overview.cacheSaved')) + ' ' + APD.i18n.fmtCost(savedCost, prefs) + '</span><br>' +
-          (isEn ? 'Pricing: ' + prefs.pricingBasis : '计价口径：' + (prefs.pricingBasis === 'official' ? '官方价' : '自定义优先'))
-        : (isEn ? 'Cost display disabled in Settings' : '已在设置中隐藏费用估算')) + '</div>' +
-      sparkSvg(costSeries) +
+      '<div class="line"><span>' + esc(APD.i18n.t('overview.cacheHitRate')) + '</span><i class="tile-icon">' + ico('pulse', 16) + '</i></div>' +
+      '<strong>' + APD.i18n.fmtPct(cacheHit) + '</strong>' +
+      '<div class="sub"><span class="good">' + (isEn ? 'Cached ' : '缓存命中 ') + APD.i18n.fmtTokens(cachedTok) + '</span>' +
+      '<br>' + (isEn ? 'Uncached ' : '未命中 ') + APD.i18n.fmtTokens(uncachedTok) + '</div>' +
+      sparkSvg(hitSeries) +
       '</div>' +
       '</section>';
 
     // Collapsible Integrity Card
-    const reqRate = integrity.requestSuccessRate != null ? APD.i18n.fmtPct(integrity.requestSuccessRate, integrity.requestSuccessRate > 1) : '—';
-    const turnRate = integrity.turnSuccessRate != null ? APD.i18n.fmtPct(integrity.turnSuccessRate, integrity.turnSuccessRate > 1) : '—';
-    const toolRate = integrity.toolSuccessRate != null ? APD.i18n.fmtPct(integrity.toolSuccessRate, integrity.toolSuccessRate > 1) : '—';
+    const coveragePct = integrity.coverage != null ? APD.i18n.fmtPct(integrity.coverage) : '—';
     html += '<details class="sheet">' +
       '<summary>' +
       '<div><b>' + (isEn ? 'Data Integrity' : '统计完整性') + '</b><small style="display:block">' + (isEn ? 'Index & coverage' : '索引已更新 · 覆盖率检查') + '</small></div>' +
       '<div class="integrity-summary-metrics">' +
-      '<div class="integrity-stat"><small>' + (isEn ? 'Request Success' : '请求成功率') + '</small><b>' + reqRate + '</b></div>' +
-      '<div class="integrity-stat"><small>' + (isEn ? 'Turn Success' : '回合成功率') + '</small><b>' + turnRate + '</b></div>' +
-      '<div class="integrity-stat"><small>' + (isEn ? 'Tool Success' : '工具成功率') + '</small><b>' + toolRate + '</b></div>' +
+      '<div class="integrity-stat"><small>' + (isEn ? 'Timestamp Coverage' : '时间覆盖率') + '</small><b>' + coveragePct + '</b></div>' +
+      '<div class="integrity-stat"><small>' + (isEn ? 'Indexed Files' : '日志文件数') + '</small><b>' + (integrity.filesRead != null ? integrity.filesRead : 0) + '</b></div>' +
+      '<div class="integrity-stat"><small>' + (isEn ? 'Active Models' : '活跃模型数') + '</small><b>' + byModel.length + '</b></div>' +
       '</div>' +
       ico('chevron', 16) +
       '</summary>' +
       '<div class="integrity-body">' +
       '<div class="kv-list">' +
-      '<div class="kv-row"><span>' + (isEn ? 'Priced requests' : '已定价请求') + '</span><b>' + (integrity.pricedRequests != null ? integrity.pricedRequests : reqCount) + ' / ' + reqCount + '</b></div>' +
-      '<div class="kv-row"><span>' + (isEn ? 'Cache read coverage' : '缓存读取记录') + '</span><b>' + (integrity.cacheCoverage != null ? integrity.cacheCoverage : reqCount) + ' / ' + reqCount + '</b></div>' +
-      '<div class="kv-row"><span>' + (isEn ? 'Throughput timed' : '吞吐量计时') + '</span><b>' + (integrity.timedRequests != null ? integrity.timedRequests : reqCount) + ' / ' + reqCount + '</b></div>' +
+      '<div class="kv-row"><span>' + (isEn ? 'Total indexed records' : '总索引记录数') + '</span><b>' + Number(integrity.totalRecords || reqCount).toLocaleString() + '</b></div>' +
+      '<div class="kv-row"><span>' + (isEn ? 'Filtered in range' : '当前范围记录') + '</span><b>' + reqCount.toLocaleString() + '</b></div>' +
+      '<div class="kv-row"><span>' + (isEn ? 'Account buckets' : '账号数据桶') + '</span><b>' + (integrity.buckets != null ? integrity.buckets : 0) + '</b></div>' +
       '</div>' +
       '<div class="kv-list">' +
-      '<div class="kv-row"><span>' + (isEn ? 'Indexed log files' : '日志文件数') + '</span><b>' + (integrity.logFiles != null ? integrity.logFiles : (integrity.filesRead != null ? integrity.filesRead : 0)) + '</b></div>' +
-      '<div class="kv-row"><span>' + (isEn ? 'Skipped records' : '跳过记录') + '</span><b>' + (integrity.skippedRecords != null ? integrity.skippedRecords : (integrity.filesSkipped != null ? integrity.filesSkipped : 0)) + '</b></div>' +
-      '<div class="kv-row"><span>' + (isEn ? 'Deduplicated' : '已去重') + '</span><b>' + (integrity.deduplicated != null ? integrity.deduplicated : 0) + '</b></div>' +
+      '<div class="kv-row"><span>' + (isEn ? 'Indexed log files' : '日志文件数') + '</span><b>' + (integrity.filesRead != null ? integrity.filesRead : 0) + '</b></div>' +
+      '<div class="kv-row"><span>' + (isEn ? 'Skipped files' : '跳过文件') + '</span><b>' + (integrity.filesSkipped != null ? integrity.filesSkipped : 0) + '</b></div>' +
+      '<div class="kv-row"><span>' + (isEn ? 'Active days in range' : '范围内活跃天数') + '</span><b>' + daily.length + '</b></div>' +
       '</div>' +
       '</div></details>';
 
-    // 7x48 Heatmap
+    // Cohesive 4-Range Activity Heatmap
     html += renderHeatmap(st, ov, isEn);
 
-    // Token & Cost Donuts
+    // Model Token Distribution & Token Composition Donuts
     const tokSlices = byModel.slice(0, 6).map(function (m, i) {
       return {
         name: m.model || 'unknown',
@@ -354,27 +404,27 @@
         color: DONUT_COLORS[i % DONUT_COLORS.length],
       };
     });
-    const costSlices = byModel.slice(0, 6).map(function (m, i) {
-      return {
-        name: m.model || 'unknown',
-        value: m.estimatedCostUsd || m.costUsd || 0,
-        color: DONUT_COLORS[i % DONUT_COLORS.length],
-      };
-    });
-    const renderParts = function (slices, fmtFn) {
+    const compSlices = [
+      { name: isEn ? 'Cache Read' : '缓存命中', value: cachedTok, color: 'var(--pt-green)' },
+      { name: isEn ? 'Uncached Input' : '新增输入', value: uncachedTok, color: 'var(--pt-accent)' },
+      { name: isEn ? 'Output' : '模型输出', value: outputTok, color: 'var(--pt-warn)' },
+    ].filter(function (s) { return s.value > 0; });
+
+    const renderParts = function (slices, totalForPct) {
       if (!slices.length) return '<small>' + esc(APD.i18n.t('common.empty')) + '</small>';
       return slices.map(function (s) {
-        return '<div><i style="background:' + s.color + '"></i><span>' + esc(s.name) + '</span><b>' + fmtFn(s.value) + '</b></div>';
+        const pctStr = totalForPct > 0 ? ' · ' + ((s.value / totalForPct) * 100).toFixed(1) + '%' : '';
+        return '<div><i style="background:' + s.color + '"></i><span>' + esc(s.name) + '</span><b>' + APD.i18n.fmtTokens(s.value) + '<small>' + pctStr + '</small></b></div>';
       }).join('');
     };
 
     html += '<section class="pair">' +
-      '<div class="sheet box"><div class="line"><b>' + (isEn ? 'Token Distribution' : 'Token 分布') + '</b><small>' + esc(APD.i18n.t('overview.modelBreakdown')) + '</small></div>' +
+      '<div class="sheet box"><div class="line"><b>' + (isEn ? 'Token Distribution by Model' : '模型 Token 分布') + '</b><small>' + byModel.length + (isEn ? ' models' : ' 个模型') + '</small></div>' +
       '<div class="distribution">' + donutSvg(tokSlices, APD.i18n.fmtTokens(totalTok), 'Tokens') +
-      '<div class="parts">' + renderParts(tokSlices, function (v) { return APD.i18n.fmtTokens(v); }) + '</div></div></div>' +
-      '<div class="sheet box"><div class="line"><b>' + (isEn ? 'Cost Distribution' : '费用分布') + '</b><small>' + esc(prefs.currency) + '</small></div>' +
-      '<div class="distribution">' + donutSvg(costSlices, APD.i18n.fmtCost(estCost, prefs), prefs.currency) +
-      '<div class="parts">' + renderParts(costSlices, function (v) { return APD.i18n.fmtCost(v, prefs); }) + '</div></div></div>' +
+      '<div class="parts">' + renderParts(tokSlices, totalTok) + '</div></div></div>' +
+      '<div class="sheet box"><div class="line"><b>' + (isEn ? 'Token Composition' : 'Token 构成分布') + '</b><small>' + (isEn ? 'Cache vs Input vs Output' : '缓存 / 输入 / 输出') + '</small></div>' +
+      '<div class="distribution">' + donutSvg(compSlices, APD.i18n.fmtPct(cacheHit), isEn ? 'Cache Hit' : '缓存命中') +
+      '<div class="parts">' + renderParts(compSlices, totalTok) + '</div></div></div>' +
       '</section>';
 
     // Session Usage Strips (shows real session title; hover reveals exact ID)
@@ -396,7 +446,7 @@
     }
     html += '</section>';
 
-    // Model Breakdown Table
+    // Model Breakdown Table (no cost column — shows Hit % instead)
     html += '<section class="sheet box"><div class="line"><b>' + esc(APD.i18n.t('overview.modelBreakdown')) + '</b><small>' + byModel.length + (isEn ? ' models' : ' 个模型') + '</small></div>';
     if (!byModel.length) {
       html += '<div class="blank"><small>' + esc(APD.i18n.t('common.empty')) + '</small></div>';
@@ -406,16 +456,17 @@
         '<th>' + esc(APD.i18n.t('overview.requests')) + '</th>' +
         '<th>' + esc(APD.i18n.t('requests.input')) + '</th>' +
         '<th>' + esc(APD.i18n.t('requests.cached')) + '</th>' +
+        '<th>' + (isEn ? 'Hit %' : '命中率') + '</th>' +
         '<th>' + esc(APD.i18n.t('requests.output')) + '</th>' +
-        '<th>' + esc(APD.i18n.t('requests.cost')) + '</th>' +
         '</tr></thead><tbody>' +
         byModel.map(function (m) {
+          const hit = m.cacheHitRate != null ? m.cacheHitRate : (Number(m.inputTokens) > 0 ? Number(m.cachedTokens || 0) / Number(m.inputTokens) : null);
           return '<tr><td><b>' + esc(m.model || 'unknown') + '</b></td>' +
             '<td>' + Number(m.requests || 0).toLocaleString() + '</td>' +
             '<td>' + APD.i18n.fmtTokens(m.inputTokens || 0) + '</td>' +
             '<td>' + APD.i18n.fmtTokens(m.cachedTokens || 0) + '</td>' +
-            '<td>' + APD.i18n.fmtTokens(m.outputTokens || 0) + '</td>' +
-            '<td>' + APD.i18n.fmtCost(m.estimatedCostUsd || m.costUsd || 0, prefs) + '</td></tr>';
+            '<td><span class="good">' + APD.i18n.fmtPct(hit) + '</span></td>' +
+            '<td>' + APD.i18n.fmtTokens(m.outputTokens || 0) + '</td></tr>';
         }).join('') +
         '</tbody></table></div>';
     }

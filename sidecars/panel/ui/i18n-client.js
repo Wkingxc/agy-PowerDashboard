@@ -9,7 +9,7 @@
     'nav.session': '会话',
     'nav.requests': '请求',
     'nav.quota': '额度',
-    'nav.prices': '价格',
+    'nav.fingerprint': '指纹',
     'nav.settings': '设置',
     'common.save': '保存',
     'common.saved': '已保存',
@@ -31,13 +31,11 @@
     'common.connected': '已连接',
     'common.disconnected': '未连接',
     'overview.totalTokens': '累计 Token',
-    'overview.estimatedCost': '估算费用',
-    'overview.cacheSaved': '缓存约省',
     'overview.cacheHitRate': '缓存命中',
     'overview.requests': '请求次数',
-    'overview.dailyHeatmap': '用量热力图',
+    'overview.dailyHeatmap': '活跃热力图',
     'overview.modelBreakdown': '模型分布',
-    'overview.projectBreakdown': '项目用量',
+    'overview.projectBreakdown': '会话用量',
     'overview.quotaStrip': '剩余额度',
     'session.title': '会话上下文审计',
     'session.composition': '上下文构成',
@@ -52,31 +50,12 @@
     'requests.output': '输出',
     'requests.cached': '缓存读取',
     'requests.speed': '吞吐速度',
-    'requests.cost': '费用',
     'quota.title': '额度与周期预测',
     'quota.weekly': '周限额',
     'quota.session': '5 小时窗口',
     'quota.resetAt': '重置时间',
     'quota.forecast': '耗尽预测',
     'quota.refreshNow': '立即刷新额度',
-    'prices.title': '每百万 Token 单价 ({currency})',
-    'prices.refresh': '重新拉取价格',
-    'prices.edit': '自定义单价',
-    'prices.save': '保存单价',
-    'prices.cancelEdit': '取消编辑',
-    'prices.tier.standard': '标准',
-    'prices.tier.fast': '快速',
-    'prices.tier.ultrafast': '超快速',
-    'prices.tier.batch': '批处理',
-    'prices.tier.flex': '弹性处理',
-    'prices.col.model': '模型',
-    'prices.col.input': '输入',
-    'prices.col.output': '输出',
-    'prices.col.cacheRead': '缓存读取',
-    'prices.col.cacheWrite30m': '写入 30 分钟',
-    'prices.col.cacheWrite12h': '写入 12 小时',
-    'prices.source.custom': '自定义',
-    'prices.source.official': '官方价',
     'bar.speed': '速度',
     'bar.context': '上下文',
     'bar.cache': '缓存',
@@ -93,8 +72,7 @@
     'settings.allDefault': '所有设置均为默认值',
     'settings.group.general': '常规与外观',
     'settings.group.bar': '状态栏与浮窗',
-    'settings.group.usage': '用量与费用',
-    'settings.group.model': '模型检测',
+    'settings.group.usage': '用量与额度',
     'settings.group.accounts': '账号管理',
     'settings.group.system': '系统与维护',
     'settings.section.appearance': '界面与主题',
@@ -105,25 +83,31 @@
     'settings.section.colors': '配色与缓存分层',
     'settings.section.extras': '附加浮窗与入口',
     'settings.section.stats': '统计范围与格式',
-    'settings.section.cost': '费用与汇率',
     'settings.section.quota': '额度拉取与预测',
-    'settings.section.detection': 'Dubias · 模型指纹检测',
     'settings.section.localAccounts': '本机手动账号切换',
     'settings.section.debug': '调试端口与重启',
     'settings.section.migration': '配置迁移与备份',
     'settings.section.updates': '版本与更新',
+    'dubias.title': '模型指纹检测 · Dubias',
+    'dubias.subtitle': '基于 Ikaleio/dubias 统计学随机整数分布，校验任意所选模型的真实底层指纹',
+    'dubias.selectModel': '选择待测模型',
+    'dubias.autoActive': '自动（当前活跃模型）',
+    'dubias.customModelPlaceholder': '或输入自定义模型 ID（可选）',
     'dubias.start': '开始检测',
     'dubias.stop': '停止检测',
     'dubias.sampling': '采样 {step} / 3',
+    'dubias.scoring': '本机指纹评分中…',
     'dubias.loadingBank': '正在加载参考库…',
     'dubias.candidate': '候选模型',
-    'dubias.score': '分数',
+    'dubias.score': '相似度分数',
     'dubias.weight': '相对权重',
     'dubias.decision.scored': '候选模型排名',
     'dubias.decision.partial': '有效样本不足，仅显示初步排名。',
     'dubias.decision.unscorable': '有效数字不足，无法评分。',
     'dubias.decision.not_model': '序列特征异常，无法判断。',
-    'dubias.privacyNote': '仅发送数字题，不附带当前对话。回答在本机评分，不上传聊天记录。',
+    'dubias.privacyNote': '仅发送 3 次独立数字采样题，不附带工作区或当前对话；完成后自动清理临时会话，回答完全在本机评分。',
+    'dubias.historyTitle': '多模型对比记录',
+    'dubias.clearHistory': '清空记录',
     'accounts.compliance': '合规声明：本功能默认关闭，仅支持用户显式触发的本机手动切换，不收集、上传或自动化绕过登录。',
     'migrate.title': '从旧版 antigravity-pulse 一键迁移',
     'migrate.detected': '检测到旧版 antigravity-pulse 配置，可无损导入偏好与壁纸。',
@@ -144,7 +128,7 @@
     'nav.session': 'Session',
     'nav.requests': 'Requests',
     'nav.quota': 'Quota',
-    'nav.prices': 'Prices',
+    'nav.fingerprint': 'Fingerprint',
     'nav.settings': 'Settings',
     'common.save': 'Save',
     'common.saved': 'Saved',
@@ -167,8 +151,7 @@
     'settings.resetConfirm': 'Changes in this group will be restored to defaults.',
     'settings.group.general': 'General & Appearance',
     'settings.group.bar': 'Status Bar & Popover',
-    'settings.group.usage': 'Usage & Cost',
-    'settings.group.model': 'Model Detection',
+    'settings.group.usage': 'Usage & Quota',
     'settings.group.accounts': 'Accounts',
     'settings.group.system': 'System & Maintenance',
   };
@@ -237,20 +220,6 @@
     return String(Math.round(v));
   }
 
-  function fmtCost(usd, prefs) {
-    const v = Number(usd);
-    if (!Number.isFinite(v)) return '—';
-    const p = prefs || (APD.state && APD.state.get().preferences) || {};
-    const isCny = p.currency === 'CNY';
-    const fx = Number(p.fxRate) > 0 ? Number(p.fxRate) : 7.2;
-    const val = isCny ? v * fx : v;
-    const sym = isCny ? '¥' : '$';
-    if (Math.abs(val) >= 100) return sym + val.toFixed(2);
-    if (Math.abs(val) >= 1) return sym + val.toFixed(2);
-    if (Math.abs(val) >= 0.01) return sym + val.toFixed(4);
-    return sym + val.toFixed(5);
-  }
-
   function fmtPct(ratio, alreadyPercent) {
     const v = Number(ratio);
     if (!Number.isFinite(v)) return '—';
@@ -306,7 +275,6 @@
     getLang: getLang,
     t: t,
     fmtTokens: fmtTokens,
-    fmtCost: fmtCost,
     fmtPct: fmtPct,
     fmtTime: fmtTime,
     fmtShortDate: fmtShortDate,

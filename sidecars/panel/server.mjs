@@ -17,7 +17,6 @@ import {
   buildDubiasPayload,
   buildIntegrationPayload,
   buildPreferencesPayload,
-  buildPricingPayload,
   isLoopbackHost,
 } from '../../shared/api-contract.mjs';
 import { getLocaleBundle } from '../../shared/i18n.mjs';
@@ -55,7 +54,7 @@ const DEFAULT_UI_JS = [
   'views/session-view.js',
   'views/requests-view.js',
   'views/quota-view.js',
-  'views/prices-view.js',
+  'views/fingerprint-view.js',
   'views/settings-view.js',
   'app.js',
 ];
@@ -142,30 +141,6 @@ function sendText(res, status, contentType, text, extraHeaders = {}) {
   applySecurityHeaders(res, { 'Content-Type': contentType, ...extraHeaders });
   res.statusCode = status;
   res.end(text);
-}
-
-function createFallbackPricingService() {
-  let overrides = {};
-  return {
-    async getState() {
-      return buildPricingPayload({ overrides });
-    },
-    async refreshOfficial() {
-      return buildPricingPayload({ checkedAt: Date.now(), overrides });
-    },
-    async saveOverrides(body = {}) {
-      if (body && typeof body.overrides === 'object') {
-        overrides = { ...overrides, ...body.overrides };
-      }
-      return buildPricingPayload({ overrides });
-    },
-    async resetOverride(body = {}) {
-      if (body?.model) delete overrides[body.model];
-      else overrides = {};
-      return buildPricingPayload({ overrides });
-    },
-    dispose() {},
-  };
 }
 
 function createFallbackDubiasService() {
@@ -262,7 +237,6 @@ export async function createPanelServer({
   preferencesStore = null,
   lsClient = null,
   ledgerReader = null,
-  pricingService = null,
   dubiasService = null,
   accountsService = null,
   nativeI18nService = null,
@@ -286,17 +260,9 @@ export async function createPanelServer({
   });
   const relaunchService = debugRelaunchService || new DebugRelaunchService({ paths });
 
-  const pricing = pricingService || await loadOptionalService(
-    './pricing/pricing-service.mjs',
-    'createPricingService',
-    { paths, preferencesStore: prefsStore },
-    createFallbackPricingService,
-  );
-
   const aggregator = new TelemetryAggregator({
     lsClient: ls,
     ledgerReader: reader,
-    pricingService: pricing,
     preferencesStore: prefsStore,
   });
 
@@ -308,6 +274,27 @@ export async function createPanelServer({
       getTargetContext: async () => {
         const metrics = await aggregator.getMetrics().catch(() => null);
         return { model: metrics?.model || null, connected: Boolean(metrics?.connected) };
+      },
+      getAvailableModels: async () => {
+        try {
+          const st = await ls.getUserStatus();
+          const list = Array.isArray(st?.rawModels) ? st.rawModels : [];
+          return list
+            .filter((m) => m && typeof m.id === 'string' && m.id.trim())
+            .map((m) => {
+              const label = String(m.label || m.id).trim();
+              const family = /claude|sonnet|opus|haiku/i.test(label)
+                ? 'Claude'
+                : /orchestrator/i.test(label)
+                  ? 'Orchestrator'
+                  : /gemini|neon|carbon|helium|hydrogen|argon/i.test(label)
+                    ? 'Gemini'
+                    : 'Other';
+              return { id: m.id.trim(), label, family };
+            });
+        } catch {
+          return [];
+        }
       },
       callLsRpc: (rpcPathOrService, payloadOrMethod, optsOrBody, maybeOpts) => {
         if (typeof rpcPathOrService === 'string' && rpcPathOrService.startsWith('/')) {
@@ -424,23 +411,6 @@ export async function createPanelServer({
             anomalyOnly: url.searchParams.get('anomalyOnly') === '1',
           }),
         );
-      }
-
-      if (pathname === API_ROUTES.PRICING) {
-        if (method === 'GET') return sendJson(res, 200, await pricing.getState());
-        if (method === 'POST') return sendJson(res, 200, await pricing.refreshOfficial());
-        if (method === 'PUT') {
-          const body = await readJsonBody(req);
-          return sendJson(res, 200, await pricing.saveOverrides(body));
-        }
-        if (method === 'DELETE') {
-          const body = await readJsonBody(req).catch(() => ({}));
-          return sendJson(res, 200, await pricing.resetOverride({
-            tier: url.searchParams.get('tier') || body.tier,
-            model: url.searchParams.get('model') || body.model,
-          }));
-        }
-        return sendJson(res, 405, buildApiError('METHOD_NOT_ALLOWED', 'Unsupported method', { status: 405 }));
       }
 
       if (pathname === API_ROUTES.DUBIAS) {
@@ -661,7 +631,6 @@ export async function createPanelServer({
       lsClient: ls,
       ledgerReader: reader,
       aggregator,
-      pricingService: pricing,
       dubiasService: dubias,
       accountsService: acctsService,
       nativeI18nService: i18nService,
@@ -682,7 +651,6 @@ export async function createPanelServer({
     },
     async close() {
       await Promise.allSettled([
-        Promise.resolve(pricing?.dispose?.()),
         Promise.resolve(dubias?.dispose?.()),
         Promise.resolve(cdpBridge?.stop?.()),
       ]);

@@ -67,7 +67,6 @@
         '<th>' + esc(APD.i18n.t('requests.cached')) + '</th>' +
         '<th>' + (isEn ? 'Hit %' : '命中率') + '</th>' +
         '<th>' + esc(APD.i18n.t('requests.output')) + '</th>' +
-        '<th>' + esc(APD.i18n.t('requests.cost')) + '</th>' +
         '</tr></thead><tbody>';
 
       rows.forEach(function (r, idx) {
@@ -98,8 +97,6 @@
           '<td>' + APD.i18n.fmtTokens(cacheTok) + '</td>' +
           '<td>' + APD.i18n.fmtPct(hit) + '</td>' +
           '<td>' + APD.i18n.fmtTokens(r.outputTokens || 0) + '</td>' +
-          '<td>' + APD.i18n.fmtCost(r.estimatedCostUsd || r.costUsd || 0, prefs) +
-          (r.tier ? '<small>' + esc(r.tier) + '</small>' : '') + '</td>' +
           '</tr>';
       });
 
@@ -116,9 +113,9 @@
           '<div class="detail-card"><small>' + (isEn ? 'Thinking / Response Split' : '思考 / 正文输出拆分') + '</small>' +
           '<b>' + APD.i18n.fmtTokens(thinkTok) + ' / ' + APD.i18n.fmtTokens(respTok) + '</b>' +
           '<small>' + (isEn ? 'Total Output: ' : '总输出：') + APD.i18n.fmtTokens(selectedRow.outputTokens || 0) + '</small></div>' +
-          '<div class="detail-card"><small>' + (isEn ? 'Cost Breakdown' : '费用拆解') + '</small>' +
-          '<b>' + APD.i18n.fmtCost(selectedRow.estimatedCostUsd || selectedRow.costUsd || 0, prefs) + '</b>' +
-          '<small>' + (isEn ? 'Saved via cache: ' : '缓存约省：') + APD.i18n.fmtCost(selectedRow.savedCostUsd != null ? selectedRow.savedCostUsd : (selectedRow.savedUsd || 0), prefs) + '</small></div>' +
+          '<div class="detail-card"><small>' + (isEn ? 'Cache Efficiency' : '缓存效率拆分') + '</small>' +
+          '<b>' + APD.i18n.fmtPct(selectedRow.hitRate != null ? selectedRow.hitRate : (Number(selectedRow.inputTokens) > 0 ? Number(selectedRow.cachedTokens || 0) / Number(selectedRow.inputTokens) : null)) + '</b>' +
+          '<small>' + (isEn ? 'Cached / Uncached: ' : '命中 / 未命中：') + APD.i18n.fmtTokens(selectedRow.cachedTokens || 0) + ' / ' + APD.i18n.fmtTokens(selectedRow.uncachedTokens || 0) + '</small></div>' +
           '<div class="detail-card"><small>' + (isEn ? 'Timing & Session' : '耗时与会话') + '</small>' +
           '<b>' + APD.i18n.fmtDuration(selectedRow.durationMs != null ? selectedRow.durationMs : (selectedRow.duration != null ? Number(selectedRow.duration) * 1000 : 0)) + '</b>' +
           '<small>' + esc(selectedRow.sessionId || '—') + '</small></div>' +
