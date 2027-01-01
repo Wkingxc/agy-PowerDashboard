@@ -146,13 +146,24 @@
     notify('preferences');
   }
 
+  function resolveAutoTheme() {
+    try {
+      const hostTheme = new URLSearchParams(window.location.search).get('hostTheme');
+      if (hostTheme === 'light' || hostTheme === 'dark') return hostTheme;
+    } catch (_) {}
+    if (typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    }
+    return 'dark';
+  }
+
   function applyVisualPreferences(prefs) {
     const root = document.documentElement;
     const mode = prefs.themeMode || 'auto';
     if (mode === 'light' || mode === 'dark') {
       root.setAttribute('data-apd-theme', mode);
     } else {
-      root.removeAttribute('data-apd-theme');
+      root.setAttribute('data-apd-theme', resolveAutoTheme());
     }
 
     const preset = prefs.panelTheme || 'host';

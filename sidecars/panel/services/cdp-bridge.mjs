@@ -66,6 +66,7 @@ export class CdpBridge {
     repoRoot,
     paths = platformPaths(),
     sidecarPort = null,
+    panelUrl = null,
     preferencesStore = null,
     onNavigate = null,
     onPreferencePatch = null,
@@ -75,6 +76,7 @@ export class CdpBridge {
     this.repoRoot = repoRoot;
     this.paths = paths;
     this.sidecarPort = sidecarPort;
+    this.panelUrl = panelUrl || (sidecarPort ? `http://${LOOPBACK_HOST}:${sidecarPort}/` : null);
     this.preferencesStore = preferencesStore;
     this.onNavigate = onNavigate;
     this.onPreferencePatch = onPreferencePatch;
@@ -117,6 +119,7 @@ export class CdpBridge {
 
     const bootstrapConfig = {
       sidecarUrl: this.sidecarPort ? `http://${LOOPBACK_HOST}:${this.sidecarPort}` : null,
+      panelUrl: this.panelUrl || (this.sidecarPort ? `http://${LOOPBACK_HOST}:${this.sidecarPort}/` : null),
       binding: BINDING_NAME,
       preferences: prefs,
       i18n: localeBundle,
@@ -128,7 +131,7 @@ export class CdpBridge {
       '  "use strict";',
       `  const __cfg = ${JSON.stringify(bootstrapConfig)};`,
       '  window.__APD_BOOTSTRAP__ = __cfg;',
-      '  window.__apdPanelUrl = __cfg.sidecarUrl;',
+      '  window.__apdPanelUrl = __cfg.panelUrl || __cfg.sidecarUrl;',
       '  window.__apdSidecarUrl = __cfg.sidecarUrl;',
       '  window.__apdInlineBarCss = __cfg.barCss;',
       '  window.__APD_SEND__ = function(type, payload) {',
@@ -188,8 +191,29 @@ export class CdpBridge {
         await this.onPreferencePatch(msg.payload).catch(() => {});
       }
     } else if (msg.type === 'requestMetrics' && this.getMetrics) {
-      const metrics = await this.getMetrics().catch(() => null);
+      const conversationId = typeof msg.payload?.conversationId === 'string' ? msg.payload.conversationId : null;
+      const metrics = await this.getMetrics({ conversationId }).catch(() => null);
       if (metrics) await this.pushMetrics(metrics).catch(() => {});
+    }
+  }
+
+  async readActiveConversationId() {
+    if (!this.connected) return null;
+    try {
+      const res = await this._sendCdp('Runtime.evaluate', {
+        expression: `(() => {
+          const m = String(location.pathname || '').match(/\\/c\\/([0-9a-f-]{36})/i);
+          if (m) return m[1].toLowerCase();
+          const el = document.querySelector('[data-testid="conversation-view"][data-cascade-id]');
+          const id = el && el.getAttribute('data-cascade-id');
+          return id && /^[0-9a-f-]{36}$/i.test(id) ? id.toLowerCase() : null;
+        })()`,
+        returnByValue: true,
+      });
+      const val = res?.result?.value;
+      return typeof val === 'string' && /^[0-9a-f-]{36}$/i.test(val) ? val.toLowerCase() : null;
+    } catch {
+      return null;
     }
   }
 
@@ -266,17 +290,28 @@ export class CdpBridge {
     return true;
   }
 
-  startBackgroundLoop(intervalMs = 10000) {
+  startBackgroundLoop(intervalMs = 2500) {
     if (this._pollTimer) return;
     this._stopped = false;
+    let lastPrefsRev = -1;
     const tick = async () => {
       if (this._stopped) return;
       if (!this.connected) {
         await this.connectAndInject().catch(() => {});
       }
-      if (this.connected && this.getMetrics) {
-        const metrics = await this.getMetrics().catch(() => null);
-        if (metrics) await this.pushMetrics(metrics).catch(() => {});
+      if (this.connected) {
+        try {
+          const prefs = await this.preferencesStore?.get().catch(() => null);
+          if (prefs && typeof prefs.revision === 'number' && prefs.revision !== lastPrefsRev) {
+            lastPrefsRev = prefs.revision;
+            await this.pushPreferences(prefs).catch(() => {});
+          }
+        } catch {}
+        if (this.getMetrics) {
+          const conversationId = await this.readActiveConversationId().catch(() => null);
+          const metrics = await this.getMetrics({ conversationId }).catch(() => null);
+          if (metrics) await this.pushMetrics(metrics).catch(() => {});
+        }
       }
     };
     void tick();

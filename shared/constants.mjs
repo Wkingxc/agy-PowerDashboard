@@ -158,13 +158,13 @@ export const DUBIAS_ACTIONS = Object.freeze([
 ]);
 
 export const SECURITY_CSP_DIRECTIVES = Object.freeze([
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "connect-src 'self'",
-  "font-src 'self'",
+  "default-src 'self' plugin:",
+  "script-src 'self' plugin:",
+  "style-src 'self' plugin: 'unsafe-inline'",
+  "img-src 'self' plugin: data: blob:",
+  "connect-src 'self' plugin:",
+  "font-src 'self' plugin:",
   "object-src 'none'",
   "base-uri 'none'",
-  "frame-ancestors 'self'",
+  "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* https://localhost:* https://127.0.0.1:* plugin://* app://*",
 ]);

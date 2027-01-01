@@ -79,6 +79,151 @@ function computeQuotaForecast(windowObj, now = Date.now(), windowMs = 7 * DAY_MS
   };
 }
 
+function inferModelContextLimit(model) {
+  const raw = typeof model === 'string' ? model.toLowerCase() : '';
+  if (/gemini[-_\s]?2\.5|gemini[-_\s]?2\.0|gemini[-_\s]?1\.5/i.test(raw)) return 1_000_000;
+  if (/gemini[-_\s]?4|neon|carbon|argon|hydrogen|helium|orchestrator|m53[2-7]|m427|m43[78]|m41[7-9]|m52[5-8]|m66[79]|m681/i.test(raw)) return 512_000;
+  return 200_000;
+}
+
+function normalizeContextMetrics(ctx, model = null) {
+  if (!ctx || typeof ctx !== 'object') {
+    const maxTokens = inferModelContextLimit(model);
+    return { usedTokens: 0, maxTokens, percent: 0, segments: [] };
+  }
+  const usedTokens = Number.isFinite(Number(ctx.usedTokens)) && Number(ctx.usedTokens) >= 0
+    ? Math.round(Number(ctx.usedTokens))
+    : 0;
+  const rawMax = Number(ctx.maxTokens ?? ctx.limitTokens ?? ctx.windowTokens);
+  const maxTokens = Number.isFinite(rawMax) && rawMax > 0
+    ? Math.round(rawMax)
+    : inferModelContextLimit(ctx.model || model);
+  let percent = 0;
+  if (typeof ctx.percent === 'number' && Number.isFinite(ctx.percent) && (ctx.percent > 0 || usedTokens === 0)) {
+    percent = ctx.percent;
+  } else if (typeof ctx.usedFraction === 'number' && Number.isFinite(ctx.usedFraction) && ctx.usedFraction >= 0) {
+    percent = Math.round(Math.min(1, ctx.usedFraction) * 1000) / 10;
+  } else if (usedTokens > 0 && maxTokens > 0) {
+    percent = Math.round(Math.min(1, usedTokens / maxTokens) * 1000) / 10;
+  }
+  return {
+    usedTokens,
+    maxTokens,
+    percent: Math.max(0, Math.min(100, percent)),
+    segments: Array.isArray(ctx.segments) ? ctx.segments : [],
+  };
+}
+
+function parseIsoDurationMs(startIso, endIso) {
+  const a = typeof startIso === 'string' ? Date.parse(startIso) : NaN;
+  const b = typeof endIso === 'string' ? Date.parse(endIso) : NaN;
+  return Number.isFinite(a) && Number.isFinite(b) && b > a ? b - a : null;
+}
+
+function parseProtoSeconds(val) {
+  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) return val;
+  if (typeof val === 'string' && /^\d+(?:\.\d+)?s$/.test(val)) return Number(val.slice(0, -1));
+  if (val && typeof val === 'object' && (val.seconds !== undefined || val.nanos !== undefined)) {
+    const s = Number(val.seconds || 0) + Number(val.nanos || 0) / 1e9;
+    return Number.isFinite(s) && s >= 0 ? s : null;
+  }
+  return null;
+}
+
+function summarizeLiveTrajectorySteps(steps = [], modelAliases = null) {
+  if (!Array.isArray(steps) || !steps.length) return null;
+  let model = null;
+  let totalInput = 0;
+  let totalCached = 0;
+  let totalCacheWrite = 0;
+  let totalOutput = 0;
+  let rounds = 0;
+  let latestContextUsed = 0;
+  let latestMaxTokens = 0;
+  let latestTps = null;
+  let totalMeasuredOut = 0;
+  let totalMeasuredSec = 0;
+  let latestTtftSec = null;
+
+  for (const step of steps) {
+    if (!step || typeof step !== 'object') continue;
+    const type = String(step.type || '').toUpperCase();
+    if (type.includes('USER_INPUT')) rounds += 1;
+
+    const meta = step.metadata || {};
+    const usage = meta.modelUsage || meta.usage || null;
+    const rawModel = usage?.model || meta.requestedModel?.model || meta.model || null;
+    if (typeof rawModel === 'string' && rawModel.trim()) {
+      const key = rawModel.trim().toLowerCase();
+      model = modelAliases?.get(key) || rawModel.trim();
+    }
+    const ctxMeta = meta.contextWindow || meta.contextUsage || step.contextWindow || null;
+    const reportedMax = Number(ctxMeta?.maxTokens ?? ctxMeta?.limitTokens ?? meta.maxContextTokens);
+    if (Number.isFinite(reportedMax) && reportedMax > 0) latestMaxTokens = Math.round(reportedMax);
+
+    if (usage && typeof usage === 'object') {
+      const uncached = Math.max(0, Number(usage.inputTokens) || 0);
+      const cacheRead = Math.max(0, Number(usage.cacheReadTokens) || 0);
+      const cacheWrite = Math.max(0, Number(usage.cacheWriteTokens) || 0);
+      const out = Math.max(0, Number(usage.outputTokens) || 0);
+      const reqInput = uncached + cacheRead + cacheWrite;
+      if (reqInput > 0 || out > 0) {
+        totalInput += reqInput;
+        totalCached += cacheRead;
+        totalCacheWrite += cacheWrite;
+        totalOutput += out;
+        latestContextUsed = reqInput + out;
+      }
+      const ttft = parseProtoSeconds(meta.timeToFirstToken ?? usage.timeToFirstToken);
+      if (ttft !== null && ttft > 0) latestTtftSec = ttft;
+
+      let durSec = parseProtoSeconds(meta.generationDuration ?? meta.duration ?? usage.duration);
+      if (durSec === null) {
+        const ms = parseIsoDurationMs(meta.createdAt || step.createdAt, meta.completedAt || step.completedAt);
+        if (ms !== null) durSec = Math.max(0.05, (ms / 1000) - (ttft || 0));
+      }
+      if (durSec !== null && durSec >= 0.2 && out >= 8) {
+        const rate = out / durSec;
+        if (Number.isFinite(rate) && rate > 0 && rate < 5000) {
+          latestTps = Math.round(rate * 10) / 10;
+          totalMeasuredOut += out;
+          totalMeasuredSec += durSec;
+        }
+      }
+    }
+  }
+
+  if (!latestContextUsed && !totalOutput && !rounds) return null;
+  const maxTokens = latestMaxTokens > 0 ? latestMaxTokens : inferModelContextLimit(model);
+  const composition = buildContextComposition(steps, maxTokens);
+  const usedTokens = latestContextUsed || composition.usedTokens || 0;
+  const percent = maxTokens > 0 ? Math.min(100, Math.round((usedTokens / maxTokens) * 1000) / 10) : 0;
+  const sessionTps = totalMeasuredSec > 0 ? Math.round((totalMeasuredOut / totalMeasuredSec) * 10) / 10 : latestTps;
+  const totalTokens = totalInput + totalOutput;
+
+  return {
+    model,
+    tps: latestTps ?? sessionTps,
+    sessionTps,
+    ttftSeconds: latestTtftSec,
+    outputTokens: totalOutput,
+    inputTokens: totalInput,
+    cachedTokens: totalCached,
+    cacheWriteTokens: totalCacheWrite,
+    totalTokens,
+    hitRate: totalInput > 0 ? totalCached / totalInput : null,
+    rounds,
+    steps: steps.length,
+    context: {
+      usedTokens,
+      maxTokens,
+      percent,
+      rounds,
+      segments: composition.segments,
+    },
+  };
+}
+
 function defaultEstimateCost(record) {
   // Conservative fallback per-1M rates when pricing service is unavailable
   const inRate = 2.0 / 1e6;
@@ -104,6 +249,29 @@ export class TelemetryAggregator {
     this._lastUserStatus = null;
     this._lastQuotaGroups = [];
     this._lastQuotaAt = 0;
+    this._liveTrajectoryCache = new Map();
+  }
+
+  async _getLiveConversationMetrics(conversationId) {
+    if (!conversationId || typeof this.lsClient?.getCascadeTrajectorySteps !== 'function') return null;
+    const key = String(conversationId).toLowerCase();
+    const cached = this._liveTrajectoryCache.get(key);
+    if (cached && this.now() - cached.at < 2000) {
+      return cached.value;
+    }
+    try {
+      const res = await this.lsClient.getCascadeTrajectorySteps(key, { startIndex: 0, endIndex: 1000 });
+      const steps = Array.isArray(res?.steps) ? res.steps : [];
+      const value = summarizeLiveTrajectorySteps(steps, this.lsClient?.modelAliases || null);
+      this._liveTrajectoryCache.set(key, { at: this.now(), value });
+      if (this._liveTrajectoryCache.size > 16) {
+        const oldest = this._liveTrajectoryCache.keys().next().value;
+        this._liveTrajectoryCache.delete(oldest);
+      }
+      return value;
+    } catch {
+      return null;
+    }
   }
 
   _estimateRecordCost(record, prefs = {}) {
@@ -166,14 +334,28 @@ export class TelemetryAggregator {
     }
   }
 
-  async getMetrics({ forceQuota = false } = {}) {
+  async getMetrics({ conversationId = null, forceQuota = false } = {}) {
     const [{ connected, groups }, liveList, historyList] = await Promise.all([
       this._refreshLiveQuota(forceQuota),
       this._getLiveSessions(),
       this.ledgerReader.readHistorySessions().catch(() => []),
     ]);
 
-    const latestSession = historyList[0] || null;
+    const normalizedCid = typeof conversationId === 'string' && conversationId.trim()
+      ? conversationId.trim().toLowerCase()
+      : null;
+    const targetCid = normalizedCid
+      || liveList.find((s) => s.running)?.id
+      || liveList[0]?.id
+      || null;
+
+    const liveMetrics = targetCid ? await this._getLiveConversationMetrics(targetCid) : null;
+    const matchedHistory = normalizedCid
+      ? historyList.find((h) => h.id === normalizedCid) || null
+      : (historyList[0] || null);
+    const activeSession = liveMetrics || matchedHistory || (!normalizedCid ? historyList[0] : null) || null;
+    const normCtx = normalizeContextMetrics(activeSession?.context, activeSession?.model);
+
     const primaryGroup = groups.find((g) => /gemini/i.test(g.id)) || groups[0] || null;
     const weeklyWin = primaryGroup?.windows?.weekly || null;
     const sessionWin = primaryGroup?.windows?.['5h'] || null;
@@ -188,26 +370,32 @@ export class TelemetryAggregator {
       forecastWeekly: computeQuotaForecast(g.windows?.weekly, this.now(), 7 * DAY_MS),
     }));
 
+    const sessionTotalTokens = activeSession?.totalTokens
+      ?? ((activeSession?.inputTokens || 0) + (activeSession?.outputTokens || 0));
+
     const payload = buildMetricsPayload({
       timestamp: this.now(),
       connected,
-      model: latestSession?.model || null,
+      model: activeSession?.model || null,
       speed: {
-        tokensPerSec: latestSession?.tps ?? null,
-        ttftSeconds: latestSession?.ttftSeconds ?? null,
-        outputTokens: latestSession?.outputTokens ?? 0,
+        tokensPerSec: activeSession?.tps ?? null,
+        sessionTokensPerSec: activeSession?.sessionTps ?? activeSession?.tps ?? null,
+        ttftSeconds: activeSession?.ttftSeconds ?? null,
+        outputTokens: activeSession?.outputTokens ?? 0,
         durationMs: 0,
       },
       context: {
-        usedTokens: latestSession?.context?.usedTokens ?? 0,
-        maxTokens: latestSession?.context?.maxTokens ?? 200000,
-        percent: latestSession?.context?.percent ?? 0,
-        rounds: latestSession?.rounds ?? 0,
+        usedTokens: normCtx.usedTokens,
+        maxTokens: normCtx.maxTokens,
+        percent: normCtx.percent,
+        rounds: activeSession?.rounds ?? 0,
+        segments: normCtx.segments,
       },
       cache: {
-        readTokens: latestSession?.cachedTokens ?? 0,
-        writeTokens: 0,
-        hitRate: latestSession?.hitRate ?? null,
+        totalTokens: sessionTotalTokens,
+        readTokens: activeSession?.cachedTokens ?? 0,
+        writeTokens: activeSession?.cacheWriteTokens ?? 0,
+        hitRate: activeSession?.hitRate ?? null,
       },
       quota: {
         weeklyPercent,

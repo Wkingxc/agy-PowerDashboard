@@ -31,13 +31,19 @@
     return qs ? path + '?' + qs : path;
   }
 
+  const PAGE_TOKEN = (function () {
+    try { return new URLSearchParams(window.location.search).get('token') || ''; } catch (_) { return ''; }
+  })();
+
   async function request(path, opts) {
     const o = opts || {};
     const url = buildUrl(path, o.query);
+    const headers = Object.assign({ Accept: 'application/json' }, o.headers || {});
+    if (PAGE_TOKEN) headers['X-Sidecar-Token'] = PAGE_TOKEN;
     const init = {
       method: o.method || 'GET',
       cache: 'no-store',
-      headers: Object.assign({ Accept: 'application/json' }, o.headers || {}),
+      headers: headers,
     };
     if (o.body !== undefined) {
       if (o.rawBody) {

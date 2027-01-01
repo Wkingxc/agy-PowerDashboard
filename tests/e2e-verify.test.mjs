@@ -539,3 +539,116 @@ test('e2e: LedgerReader read-only smoke test on real local antigravity-pulse dir
   assert.equal(usage.stats.filesSkipped, 0, 'should skip zero valid legacy usage files');
   assert.ok(usage.records.length > 0, 'should parse non-zero usage records');
 });
+
+test('e2e regression: plugin:// panelUrl, non-zero context percent from usedFraction & live trajectory, and no stray composer footer', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'apd-live-fix-'));
+  try {
+    const paths = {
+      pluginId: 'agy-powerdashboard',
+      profile: tmp,
+      log: join(tmp, 'ls.log'),
+      logCandidates: [],
+      stateDir: join(tmp, 'state'),
+      settingsFile: join(tmp, 'state', 'settings.json'),
+      preferencesFile: join(tmp, 'state', 'preferences.json'),
+      dataDir: join(tmp, 'data'),
+      wallpaperDir: join(tmp, 'state', 'wallpapers'),
+      pricingFile: join(tmp, 'state', 'pricing-overrides.json'),
+      pricingCacheFile: join(tmp, 'data', 'pricing-official-cache.json'),
+      dubiasCacheDir: join(tmp, 'data', 'dubias'),
+      accountsDir: join(tmp, 'state', 'accounts'),
+      migrationSentinelFile: join(tmp, 'data', '.migrated-from-pulse-v1.json'),
+      pluginConfig: join(tmp, 'config.json'),
+      pluginsDir: join(tmp, 'plugins'),
+      pluginInstallDir: join(tmp, 'plugins', 'agy-powerdashboard'),
+    };
+    const bucket = sha256('ctx-regression');
+    const histDir = join(paths.dataDir, 'history-v1', bucket);
+    await mkdir(histDir, { recursive: true });
+    // Authentic antigravity-pulse history schema: has usedFraction, NO percent field
+    const convId = '11111111-2222-4333-8444-555555555555';
+    await writeFile(join(histDir, `${convId}.json`), JSON.stringify({
+      schema: 1,
+      account: bucket,
+      conversationId: convId,
+      savedAt: new Date().toISOString(),
+      metrics: {
+        model: 'Gemini 4 Neon (XHigh)',
+        tps: 142.5,
+        rounds: 4,
+        tokens: { inputTokens: 165600, cachedTokens: 120000, outputTokens: 3200 },
+        context: { usedTokens: 165600, maxTokens: 512000, usedFraction: 165600 / 512000 },
+      },
+    }), 'utf8');
+
+    const liveCid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const fakeLs = {
+      server: { port: 12345, csrf: 'c', pid: process.pid },
+      modelAliases: new Map([['model_placeholder_m535', 'Gemini 4 Neon (XHigh)']]),
+      async getUserStatus() { return { identity: bucket, accountLabel: 'u***@e.com', credits: null, modelAliases: this.modelAliases, rawModels: [] }; },
+      async getQuotaSummary() { return [{ id: 'gemini', name: 'Gemini', windows: { weekly: { available: true, remaining: 0.96, resetAt: new Date(Date.now() + 86400000).toISOString() } } }]; },
+      async getAllCascadeTrajectories() { return { trajectorySummaries: {} }; },
+      async getCascadeTrajectorySteps(cid) {
+        if (cid !== liveCid) return { steps: [] };
+        return {
+          steps: [
+            { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+            {
+              type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+              metadata: {
+                model: 'model_placeholder_m535',
+                generationDuration: '2.0s',
+                modelUsage: { inputTokens: 40000, cacheReadTokens: 120000, cacheWriteTokens: 0, outputTokens: 300 },
+              },
+            },
+          ],
+        };
+      },
+    };
+
+    const panel = await createPanelServer({ paths, lsClient: fakeLs });
+    const { port } = await panel.listen(0);
+    try {
+      // 1. History fallback computes non-zero percent from usedFraction
+      const histRes = await httpRaw({ port, path: `/api/metrics?conversationId=${convId}` });
+      assert.equal(histRes.status, 200);
+      assert.equal(histRes.json.context.usedTokens, 165600);
+      assert.equal(histRes.json.context.maxTokens, 512000);
+      assert.ok(histRes.json.context.percent > 30, `expected >30% context from usedFraction, got ${histRes.json.context.percent}`);
+
+      // 2. Live conversation trajectory computes real active session context % and tokens
+      const liveRes = await httpRaw({ port, path: `/api/metrics?conversationId=${liveCid}` });
+      assert.equal(liveRes.status, 200);
+      assert.equal(liveRes.json.context.usedTokens, 160300);
+      assert.equal(liveRes.json.context.maxTokens, 512000);
+      assert.ok(liveRes.json.context.percent > 31, `expected >31% live context, got ${liveRes.json.context.percent}`);
+      assert.equal(liveRes.json.cache.totalTokens, 160300);
+
+      // 3. plugin:// proxy Host header allowed over loopback + CSP allows plugin: & frame-ancestors
+      const pluginRes = await httpRaw({ port, path: '/', headers: { Host: `agy-powerdashboard--panel-${port}` } });
+      assert.equal(pluginRes.status, 200);
+      const csp = String(pluginRes.headers['content-security-policy'] || '');
+      assert.ok(csp.includes('plugin:'), 'CSP must allow plugin: scheme');
+      assert.ok(csp.includes('frame-ancestors') && csp.includes('http://localhost:*'), 'CSP frame-ancestors must allow host renderer');
+    } finally {
+      await panel.close();
+    }
+
+    // 4. CdpBridge passes plugin:// URL into window.__apdPanelUrl
+    const bridge = new CdpBridge({
+      repoRoot: REPO_ROOT,
+      paths,
+      sidecarPort: 57721,
+      panelUrl: 'plugin://agy-powerdashboard--panel-57721/?token=tok123',
+    });
+    const bundle = await bridge.buildInjectionBundle({ language: 'zh-CN' });
+    assert.ok(bundle.includes('plugin://agy-powerdashboard--panel-57721/?token=tok123'), 'bundle must inject plugin:// panelUrl');
+
+    // 5. host/inline-bar.js must NOT insert stray footer below composer.box
+    const barSrc = await readFile(join(REPO_ROOT, 'host', 'inline-bar.js'), 'utf8');
+    assert.ok(!barSrc.includes('composer.box.parentElement.insertBefore(turnFooterNode'), 'must not inject stray footer below composer box');
+    assert.ok(barSrc.includes('buildContextRingSvg'), 'must render crisp SVG context ring');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

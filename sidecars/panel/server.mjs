@@ -332,15 +332,22 @@ export async function createPanelServer({
 
   const handler = async (req, res) => {
     try {
-      // Strict loopback Host validation (DNS rebinding protection)
+      // Strict loopback Host validation (DNS rebinding protection).
+      // Also accept Antigravity plugin:// proxy Host authority when arriving over loopback socket.
       const hostOnly = extractHostWithoutPort(req.headers.host || '');
-      if (!isLoopbackHost(hostOnly)) {
+      const remoteAddr = req.socket?.remoteAddress || '';
+      const isPluginProxyHost = hostOnly.startsWith(`${PLUGIN_ID}--panel-`) && isLoopbackHost(remoteAddr);
+      if (!isLoopbackHost(hostOnly) && !isPluginProxyHost) {
         return sendJson(res, 403, buildApiError('FORBIDDEN', 'Loopback Host header required', { status: 403 }));
       }
 
       const url = new URL(req.url || '/', `http://${LOOPBACK_HOST}`);
       const pathname = url.pathname;
       const method = (req.method || 'GET').toUpperCase();
+
+      if (method === 'GET' && pathname === '/healthz') {
+        return sendJson(res, 200, { ok: true, pluginId: PLUGIN_ID, version: PLUGIN_VERSION });
+      }
 
       // --- Static & Bundled UI Assets (plugin:// safe classic scripts) ---
       if (method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
@@ -376,7 +383,8 @@ export async function createPanelServer({
       if (pathname === API_ROUTES.METRICS) {
         if (method !== 'GET') return sendJson(res, 405, buildApiError('METHOD_NOT_ALLOWED', 'GET required', { status: 405 }));
         const forceQuota = url.searchParams.get('force') === '1';
-        const payload = await aggregator.getMetrics({ forceQuota });
+        const conversationId = url.searchParams.get('conversationId') || null;
+        const payload = await aggregator.getMetrics({ conversationId, forceQuota });
         return sendJson(res, 200, payload);
       }
 

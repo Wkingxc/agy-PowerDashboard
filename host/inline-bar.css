@@ -129,7 +129,7 @@ svg {
   height: 13px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.35;
+  stroke-width: 1.2;
   stroke-linecap: round;
   stroke-linejoin: round;
   flex: none;
@@ -358,23 +358,55 @@ svg {
   display: none !important;
 }
 
-/* Context ring */
+.quota-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.cache-total {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Context ring — crisp SVG matching quota ring weight */
 .context-ring {
-  display: inline-block;
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.05;
   flex: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: conic-gradient(var(--ring-color, var(--apd-ring)) var(--used-angle, 0deg), var(--apd-ring-track) 0);
-  mask: radial-gradient(circle, transparent 43%, #000 47%);
-  -webkit-mask: radial-gradient(circle, transparent 43%, #000 47%);
+}
+
+.context-ring .ring-track {
+  stroke: color-mix(in srgb, var(--apd-ring-track, var(--apd-track)) 78%, transparent);
+}
+
+.context-ring .ring-arc {
+  stroke: var(--apd-bar-context, var(--apd-ring));
+  transition: stroke 240ms ease, stroke-dasharray 240ms ease;
+}
+
+.context-ring .ring-arc[data-empty="true"] {
+  opacity: 0;
+}
+
+[data-card="context"][data-alert="warning"] .context-ring .ring-arc {
+  stroke: var(--apd-warning);
+}
+
+[data-card="context"][data-alert="danger"] .context-ring .ring-arc {
+  stroke: var(--apd-danger);
 }
 
 /* Quota ring — Weekly single-ring invariant */
 .quota-ring {
   width: 14px;
   height: 14px;
-  stroke-width: 2.35;
+  stroke-width: 2.05;
 }
 
 .quota-ring .ring-track {
@@ -383,6 +415,10 @@ svg {
 
 .quota-ring .ring-arc {
   transition: stroke 240ms ease, stroke-dasharray 240ms ease;
+}
+
+.quota-ring .ring-arc[data-empty="true"] {
+  opacity: 0;
 }
 
 .quota-ring[data-ring-mode="single"] .ring-dual {

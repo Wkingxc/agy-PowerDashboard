@@ -173,10 +173,56 @@
     const attr = (document.body?.getAttribute('data-theme') || root?.getAttribute('data-theme') || '').toLowerCase();
     if (attr.includes('light')) return 'light';
     if (attr.includes('dark')) return 'dark';
+    try {
+      const bg = getComputedStyle(document.body).backgroundColor;
+      const m = bg.match(/\d+/g);
+      if (m && m.length >= 3) {
+        const lum = 0.2126 * Number(m[0]) + 0.7152 * Number(m[1]) + 0.0722 * Number(m[2]);
+        return lum >= 145 ? 'light' : 'dark';
+      }
+    } catch {}
     if (typeof window.matchMedia === 'function') {
       return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
     }
     return 'dark';
+  }
+
+  function syncHostVisualTokens(target) {
+    if (!target || typeof window.getComputedStyle !== 'function') return;
+    try {
+      // Match Antigravity's native UI font cleanly.
+      let hostFont = '';
+      for (const src of [target.parentElement, document.body, document.documentElement]) {
+        if (!src) continue;
+        const cs = getComputedStyle(src);
+        for (const v of ['--ui-font-family', '--font-sans', '--font-family']) {
+          const val = cs.getPropertyValue(v).trim();
+          if (val && !/[;{}<>]/.test(val)) { hostFont = val; break; }
+        }
+        if (hostFont) break;
+        const ff = cs.fontFamily && cs.fontFamily.trim();
+        if (ff && !/[;{}<>]/.test(ff)) { hostFont = ff; break; }
+      }
+      if (hostFont) target.style.setProperty('--apd-font', hostFont);
+
+      // Sync Antigravity's primary accent & chip foreground tones when in auto theme mode.
+      const theme = resolveTheme();
+      const bodyCs = document.body ? getComputedStyle(document.body) : null;
+      const rootCs = document.documentElement ? getComputedStyle(document.documentElement) : null;
+      const primaryRaw = (bodyCs?.getPropertyValue('--primary') || rootCs?.getPropertyValue('--primary') || '').trim();
+      if (primaryRaw && !/^#?(?:0{3,6}|1[0-9a-f]{5}|2[0-9a-f]{5})$/i.test(primaryRaw)) {
+        const probe = document.createElement('span');
+        probe.style.color = primaryRaw;
+        if (!probe.style.color && /^\d/.test(primaryRaw)) probe.style.color = `hsl(${primaryRaw})`;
+        if (probe.style.color) {
+          target.style.setProperty('--apd-accent', probe.style.color);
+          target.style.setProperty('--apd-quota-accent', probe.style.color);
+          target.style.setProperty('--apd-ring', probe.style.color);
+        }
+      }
+      // Subtle chip color matching host muted foreground when dark/light.
+      target.style.setProperty('--apd-chip', theme === 'light' ? '#485261' : '#aaaeb6');
+    } catch {}
   }
 
   function applyThemeAndPrefsToHost(target) {
@@ -188,6 +234,7 @@
     target.setAttribute('data-cache-hit-tone', prefs.cacheHitTone || 'accent');
     target.setAttribute('data-cache-hit-tiers', String(prefs.cacheHitTiers !== false));
     target.setAttribute('data-quota-left', prefs.quotaMount === 'left' && prefs.barPlacement === 'inline' ? 'true' : 'false');
+    syncHostVisualTokens(target);
 
     const colors = prefs.barColors && typeof prefs.barColors === 'object' ? prefs.barColors : {};
     const keys = ['speed', 'token', 'quota', 'context', 'cacheHit', 'cacheHitHigh', 'cacheHitMid', 'cacheHitLow', 'cacheHitCold'];
@@ -307,6 +354,50 @@
     );
   }
 
+  function buildContextRingSvg(pctNum) {
+    const clamped = Number.isFinite(pctNum) ? Math.max(0, Math.min(100, pctNum)) : 0;
+    return svgEl('svg', {
+      class: 'context-ring',
+      viewBox: '0 0 20 20',
+      'aria-hidden': 'true',
+    }, [
+      svgEl('circle', { class: 'ring-track', cx: 10, cy: 10, r: 7.4, pathLength: 100 }),
+      svgEl('circle', {
+        class: 'ring-arc',
+        cx: 10,
+        cy: 10,
+        r: 7.4,
+        transform: 'rotate(-90 10 10)',
+        pathLength: 100,
+        'stroke-dasharray': `${clamped} 100`,
+        'data-empty': clamped <= 0 ? 'true' : null,
+      }),
+    ]);
+  }
+
+  function resolveContextPercent(ctx) {
+    if (!ctx || typeof ctx !== 'object') return null;
+    const used = typeof ctx.usedTokens === 'number' && Number.isFinite(ctx.usedTokens) ? ctx.usedTokens : 0;
+    const max = typeof ctx.maxTokens === 'number' && Number.isFinite(ctx.maxTokens) && ctx.maxTokens > 0 ? ctx.maxTokens : 0;
+    if (typeof ctx.percent === 'number' && Number.isFinite(ctx.percent) && (ctx.percent > 0 || used === 0)) {
+      return Math.max(0, Math.min(100, ctx.percent));
+    }
+    if (typeof ctx.usedFraction === 'number' && Number.isFinite(ctx.usedFraction)) {
+      return Math.max(0, Math.min(100, ctx.usedFraction * 100));
+    }
+    if (used > 0 && max > 0) {
+      return Math.max(0, Math.min(100, (used / max) * 100));
+    }
+    return max > 0 ? 0 : null;
+  }
+
+  function contextShortLabel() {
+    const lang = String(prefs.language || '').toLowerCase();
+    if (lang === 'zh-cn') return '上下文';
+    if (lang === 'zh-tw') return '上下文';
+    return 'Ctx';
+  }
+
   function buildChipElement(cardKey) {
     const btn = el('button', 'chip');
     btn.type = 'button';
@@ -318,31 +409,37 @@
       btn.appendChild(buildSpeedIcon());
       const tps = typeof m.speed?.tokensPerSec === 'number' ? m.speed.tokensPerSec.toFixed(1) : '—';
       const val = el('strong', 'speed-val', tps);
-      const unit = el('span', 'speed-unit dim', 'tok/s');
+      const unit = el('span', 'speed-unit', 'tok/s');
       btn.appendChild(val);
       btn.appendChild(unit);
     } else if (cardKey === 'context') {
-      const pctNum = typeof m.context?.percent === 'number' ? Math.max(0, Math.min(100, m.context.percent)) : 0;
-      const ring = el('span', 'context-ring');
-      ring.style.setProperty('--used-angle', `${Math.round((pctNum / 100) * 360)}deg`);
-      if (pctNum >= 85) btn.setAttribute('data-alert', 'danger');
-      else if (pctNum >= 70) btn.setAttribute('data-alert', 'warning');
-      btn.appendChild(ring);
-      btn.appendChild(el('strong', 'context-percent', m.context?.maxTokens ? `${Math.round(pctNum)}%` : '—'));
+      const resolvedPct = resolveContextPercent(m.context);
+      const pctNum = resolvedPct !== null ? resolvedPct : 0;
+      if (pctNum >= 90) btn.setAttribute('data-alert', 'danger');
+      else if (pctNum >= 75) btn.setAttribute('data-alert', 'warning');
+      btn.appendChild(buildContextRingSvg(pctNum));
+      if (prefs.contextChipMode === 'label') {
+        btn.appendChild(el('span', 'context-label', contextShortLabel()));
+      }
+      const pctText = resolvedPct !== null ? `${Math.round(pctNum)}%` : '—';
+      btn.appendChild(el('strong', 'context-percent', pctText));
       if (prefs.contextChipMode === 'rounds' && m.context?.rounds > 0) {
-        btn.appendChild(el('span', 'context-label dim', `${m.context.rounds}R`));
-      } else if (prefs.contextChipMode === 'label') {
-        btn.appendChild(el('span', 'context-label dim', formatCompact(m.context?.usedTokens)));
+        btn.appendChild(el('span', 'context-rounds dim', `${m.context.rounds}R`));
       }
     } else if (cardKey === 'cache') {
       btn.appendChild(buildCacheIcon());
-      const total = (m.cache?.readTokens || 0) + (m.cache?.writeTokens || 0) + (m.speed?.outputTokens || 0);
-      btn.appendChild(el('strong', 'cache-total', total > 0 ? formatCompact(total) : '—'));
+      const total = typeof m.cache?.totalTokens === 'number' && m.cache.totalTokens > 0
+        ? m.cache.totalTokens
+        : (m.cache?.readTokens || 0) + (m.cache?.writeTokens || 0) + (m.speed?.outputTokens || 0);
+      const totalWrap = el('span', 'cache-total');
+      totalWrap.appendChild(el('span', 'cache-total-num', total > 0 ? formatCompact(total) : '—'));
+      if (total > 0) totalWrap.appendChild(el('span', 'cache-unit', ' tok'));
+      btn.appendChild(totalWrap);
       const hitRate = typeof m.cache?.hitRate === 'number' ? m.cache.hitRate : null;
       const hitSpan = el('span', 'cache-hit', hitRate !== null ? formatPercent(hitRate) : '');
       if (hitRate !== null) {
         const pctVal = hitRate <= 1 ? hitRate * 100 : hitRate;
-        hitSpan.setAttribute('data-tone', pctVal >= 80 ? 'high' : pctVal >= 50 ? 'mid' : pctVal >= 20 ? 'low' : 'cold');
+        hitSpan.setAttribute('data-tone', pctVal >= 90 ? 'high' : pctVal >= 80 ? 'mid' : pctVal >= 70 ? 'low' : 'cold');
       }
       btn.appendChild(hitSpan);
     } else if (cardKey === 'quota') {
@@ -363,7 +460,7 @@
       }
       btn.appendChild(buildQuotaRingSvg(ringMode, fivePct, weekPct));
       const textWrap = el('span', 'quota-text');
-      textWrap.appendChild(el('strong', '', typeof primaryPct === 'number' ? `${Math.round(primaryPct)}%` : '—'));
+      textWrap.appendChild(el('span', '', typeof primaryPct === 'number' ? `${Math.round(primaryPct)}%` : '—'));
       if (prefs.quotaDisplay === 'both' && hasFive && hasWeek) {
         textWrap.appendChild(el('span', 'quota-secondary dim', ` / ${Math.round(weekPct)}%`));
       }
@@ -445,24 +542,14 @@
   }
 
   function renderTurnFooter() {
-    if (!prefs.turnFooter || !composer?.box || !metrics?.speed?.outputTokens) {
-      turnFooterNode?.remove();
+    // Never inject a stray text strip underneath the composer input box.
+    // Clean up any legacy footer node from older builds.
+    if (turnFooterNode) {
+      turnFooterNode.remove();
       turnFooterNode = null;
-      return;
     }
-    if (!turnFooterNode) {
-      turnFooterNode = document.createElement('div');
-      turnFooterNode.setAttribute(FOOTER_ATTR, 'true');
-      turnFooterNode.setAttribute('translate', 'no');
-      turnFooterNode.style.cssText = 'display:flex;align-items:center;gap:8px;padding:2px 8px;font-size:10.5px;opacity:.75;font-variant-numeric:tabular-nums;';
-    }
-    const parts = [];
-    if (typeof metrics.speed?.tokensPerSec === 'number') parts.push(`${metrics.speed.tokensPerSec.toFixed(1)} tok/s`);
-    if (metrics.speed?.outputTokens) parts.push(`${formatCompact(metrics.speed.outputTokens)} out`);
-    if (metrics.speed?.durationMs) parts.push(formatDuration(metrics.speed.durationMs));
-    turnFooterNode.textContent = parts.join(' · ');
-    if (composer.box.parentElement && turnFooterNode.parentElement !== composer.box.parentElement) {
-      composer.box.parentElement.insertBefore(turnFooterNode, composer.box.nextSibling);
+    for (const stale of document.querySelectorAll(`[${FOOTER_ATTR}]`)) {
+      stale.remove();
     }
   }
 
@@ -939,11 +1026,16 @@
   }
 
   async function pollSidecar() {
+    const cid = getCurrentConversationId();
+    if (typeof window.__APD_SEND__ === 'function') {
+      window.__APD_SEND__('requestMetrics', { conversationId: cid });
+    }
     const base = resolveSidecarUrl();
     if (!base || typeof fetch !== 'function') return;
     try {
+      const mUrl = cid ? `${base}/api/metrics?conversationId=${encodeURIComponent(cid)}` : `${base}/api/metrics`;
       const [mRes, pRes] = await Promise.all([
-        fetch(`${base}/api/metrics`, { cache: 'no-store' }),
+        fetch(mUrl, { cache: 'no-store' }),
         fetch(`${base}/api/preferences`, { cache: 'no-store' }),
       ]);
       if (disposed) return;

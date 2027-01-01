@@ -67,15 +67,21 @@ export async function startSidecar({ env = process.env } = {}) {
   }).catch(() => null);
 
   if (env.AGY_POWERDASHBOARD_DISABLE_CDP !== '1') {
+    const webPort = env.ANTIGRAVITY_SIDECAR_WEB_PORT;
+    const uiToken = env.ANTIGRAVITY_SIDECAR_UI_TOKEN;
+    const panelUrl = (webPort && uiToken)
+      ? `plugin://${PLUGIN_ID}--panel-${encodeURIComponent(webPort)}/?token=${encodeURIComponent(uiToken)}`
+      : `http://${host}:${port}/`;
     cdpBridge = new CdpBridge({
       repoRoot: REPO_ROOT,
       paths,
       sidecarPort: port,
+      panelUrl,
       preferencesStore,
-      getMetrics: () => panel.services.aggregator.getMetrics(),
+      getMetrics: (opts) => panel.services.aggregator.getMetrics(opts),
       onPreferencePatch: (patch) => preferencesStore.set(patch),
     });
-    cdpBridge.startBackgroundLoop(10000);
+    cdpBridge.startBackgroundLoop(2500);
   }
 
   let shuttingDown = false;
@@ -94,6 +100,7 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(imp
 if (isMain) {
   startSidecar()
     .then(({ host, port, shutdown }) => {
+      process.stdout.write(`[sidecar] listening on ${host}:${port}\n`);
       process.stdout.write(`[${PLUGIN_ID}] listening on http://${host}:${port}/\n`);
       const onSignal = () => {
         void shutdown().finally(() => process.exit(0));
