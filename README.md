@@ -63,26 +63,17 @@
 
 适用环境：**Windows / macOS / Linux 上的 Antigravity Desktop 客户端 + Node.js 20+ + Python 3.10+**（零第三方 npm / pip 依赖）。
 
-> [!IMPORTANT]
-> 请务必将源码目录克隆或解压到 **`~/.gemini/config/plugins/` 之外的独立目录**（例如 `~/src/agy-PowerDashboard`），切勿直接放入 `plugins/` 目录，避免触发同名插件冲突。
-
 ### 方式一：Agent 一句话自动安装（推荐）
 
-直接把下面这句话发给 Antigravity，Agent 会自动克隆仓库、部署插件并提示启用：
+直接把下面这句话发给 Antigravity，Agent 会自动完成克隆与安装：
 
 ```text
-帮我安装并启用这个 Antigravity 插件（源码请放在 ~/.gemini/config/plugins 之外的独立目录）：https://github.com/Wkingxc/agy-PowerDashboard
-```
-
-如果你此前使用过旧版 `antigravity-pulse` 并希望无损迁移历史用量与偏好设置，可发送：
-
-```text
-帮我安装并启用这个 Antigravity 插件，并从旧版 antigravity-pulse 无损迁移历史数据与设置（源码请放在 ~/.gemini/config/plugins 之外的独立目录）：https://github.com/Wkingxc/agy-PowerDashboard
+帮我安装并启用这个 Antigravity 插件：https://github.com/Wkingxc/agy-PowerDashboard
 ```
 
 ### 方式二：手动安装
 
-在独立目录中克隆仓库并运行安装脚本（macOS / Linux 请将 `python` 替换为 `python3`）：
+在 `~/.gemini/config/plugins/` 之外的独立目录中克隆仓库并运行安装脚本（macOS / Linux 请将 `python` 替换为 `python3`）：
 
 ```bash
 git clone https://github.com/Wkingxc/agy-PowerDashboard.git
