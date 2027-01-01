@@ -847,6 +847,7 @@ export class TelemetryAggregator {
     this._lastQuotaAt = 0;
     this._liveTrajectoryCache = new Map();
     this._syncedConvSignatures = new Map();
+    this._pendingPersists = new Set();
     this._syncPromise = null;
     this._lastSyncAt = 0;
     this._startupSyncTimer = null;
@@ -988,6 +989,13 @@ export class TelemetryAggregator {
     this._syncTimer.unref?.();
   }
 
+  async flushPersists() {
+    if (this._pendingPersists.size) {
+      await Promise.allSettled([...this._pendingPersists]);
+    }
+    await this.ledgerWriter?.flush?.();
+  }
+
   stopBackgroundSync() {
     if (this._startupSyncTimer) {
       clearTimeout(this._startupSyncTimer);
@@ -1036,7 +1044,7 @@ export class TelemetryAggregator {
       if (this.ledgerWriter && generators.length > 0) {
         const title = liveMeta && typeof liveMeta === 'object' ? (liveMeta.title || null) : null;
         if (!/^Dubias Probe$/i.test(String(title || '').trim())) {
-          void this._ensureUserIdentity()
+          const task = this._ensureUserIdentity()
             .then((accountHash) => this.ledgerWriter.persistConversation({
               accountHash,
               conversationId: key,
@@ -1050,6 +1058,8 @@ export class TelemetryAggregator {
               if (metaSig) this._syncedConvSignatures.set(key, metaSig);
             })
             .catch(() => {});
+          this._pendingPersists.add(task);
+          task.then(() => this._pendingPersists.delete(task), () => this._pendingPersists.delete(task));
         }
       }
       return value;

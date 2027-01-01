@@ -1594,18 +1594,25 @@ dl.stats-grid strong {
   align-items: center;
   gap: 5px;
   margin-left: auto;
-  height: 22px;
-  padding: 0 8px;
+  height: 24px;
+  padding: 0 9px;
   border-radius: 6px;
   border: 1px solid var(--apd-border);
   background: var(--apd-control);
   color: var(--apd-label);
   font: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.quota-update-btn svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  overflow: visible;
 }
 
 .quota-update-btn:hover:not(:disabled),
@@ -1616,9 +1623,14 @@ dl.stats-grid strong {
 }
 
 .quota-update-btn.has-update {
-  border-color: color-mix(in srgb, #ef4444 48%, var(--apd-border));
-  background: color-mix(in srgb, #ef4444 12%, var(--apd-control));
+  border-color: color-mix(in srgb, var(--apd-accent) 62%, var(--apd-border));
+  background: color-mix(in srgb, var(--apd-accent) 16%, var(--apd-control));
   color: var(--apd-foreground);
+}
+
+.quota-update-btn.is-up-to-date {
+  border-color: color-mix(in srgb, var(--apd-success) 52%, var(--apd-border));
+  color: var(--apd-success);
 }
 
 .quota-update-btn:disabled {
@@ -1636,6 +1648,34 @@ dl.stats-grid strong {
   border-radius: 50%;
   background: #ef4444;
   flex: none;
+}
+
+.quota-update-note {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--apd-muted);
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--apd-control) 70%, transparent);
+  border: 1px solid var(--apd-separator);
+}
+
+.quota-update-note.is-update {
+  color: var(--apd-foreground);
+  border-color: color-mix(in srgb, var(--apd-accent) 40%, var(--apd-border));
+  background: color-mix(in srgb, var(--apd-accent) 10%, transparent);
+}
+
+.quota-update-note.is-success {
+  color: var(--apd-success);
+  border-color: color-mix(in srgb, var(--apd-success) 38%, var(--apd-border));
+  background: color-mix(in srgb, var(--apd-success) 9%, transparent);
+}
+
+.quota-update-note.is-error {
+  color: var(--apd-danger);
+  border-color: color-mix(in srgb, var(--apd-danger) 40%, var(--apd-border));
+  background: color-mix(in srgb, var(--apd-danger) 9%, transparent);
 }
 
 @keyframes apd-upd-spin {

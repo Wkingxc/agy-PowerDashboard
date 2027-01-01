@@ -713,7 +713,7 @@ export async function createPanelServer({
     async close() {
       await Promise.allSettled([
         Promise.resolve(aggregator?.stopBackgroundSync?.()),
-        Promise.resolve(aggregator?.ledgerWriter?.flush?.()),
+        Promise.resolve(aggregator?.flushPersists?.()),
         Promise.resolve(dubias?.dispose?.()),
         Promise.resolve(updService?.stopScheduler?.()),
         Promise.resolve(cdpBridge?.stop?.()),

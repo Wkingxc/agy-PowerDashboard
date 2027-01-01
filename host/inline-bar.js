@@ -536,6 +536,8 @@
   let updateChecking = false;
   let updateApplying = false;
   let updateFlashText = '';
+  let updateFlashKind = ''; // 'up-to-date' | 'error' | ''
+  let updateFlashNote = '';
   let updateFlashTimer = 0;
   let localAckVersion = null;
 
@@ -574,6 +576,8 @@
     if (!base || typeof fetch !== 'function') return;
     updateApplying = true;
     updateFlashText = '';
+    updateFlashKind = '';
+    updateFlashNote = '';
     clearTimeout(updateFlashTimer);
     rerenderActiveCard();
     try {
@@ -586,21 +590,31 @@
       if (json?.update) {
         updateState = json.update;
         if (updateState.needsRestart) {
-          updateFlashText = `Updated v${updateState.installedVersion} · Restart`;
+          updateFlashText = '';
+          updateFlashKind = '';
+          updateFlashNote = '';
         } else if (updateState.error) {
-          updateFlashText = 'Update failed';
+          updateFlashText = '更新失败，点击重试';
+          updateFlashKind = 'error';
+          updateFlashNote = `下载覆盖失败（${updateState.error}），请检查网络后重试`;
           updateFlashTimer = setTimeout(() => {
             updateFlashText = '';
+            updateFlashKind = '';
+            updateFlashNote = '';
             rerenderActiveCard();
-          }, 4000);
+          }, 5000);
         }
       }
     } catch {
-      updateFlashText = 'Update failed';
+      updateFlashText = '更新失败，点击重试';
+      updateFlashKind = 'error';
+      updateFlashNote = '无法连接本地服务，请稍后重试或重启插件';
       updateFlashTimer = setTimeout(() => {
         updateFlashText = '';
+        updateFlashKind = '';
+        updateFlashNote = '';
         rerenderActiveCard();
-      }, 4000);
+      }, 5000);
     } finally {
       updateApplying = false;
       renderChips();
@@ -614,6 +628,8 @@
     if (!base || typeof fetch !== 'function') return;
     updateChecking = true;
     updateFlashText = '';
+    updateFlashKind = '';
+    updateFlashNote = '';
     clearTimeout(updateFlashTimer);
     rerenderActiveCard();
     try {
@@ -629,25 +645,37 @@
         if (updateState.hasUpdate && updateState.latestVersion) {
           acknowledgeUpdateBadge();
         } else if (updateState.status === 'up-to-date') {
-          updateFlashText = `Up to date · v${updateState.currentVersion}`;
+          updateFlashText = `已是最新 v${updateState.currentVersion}`;
+          updateFlashKind = 'up-to-date';
+          updateFlashNote = `当前已是最新版本（v${updateState.currentVersion}），每 24 小时自动检查一次`;
           updateFlashTimer = setTimeout(() => {
             updateFlashText = '';
+            updateFlashKind = '';
+            updateFlashNote = '';
             rerenderActiveCard();
-          }, 3200);
+          }, 4200);
         } else if (updateState.error) {
-          updateFlashText = `Check failed`;
+          updateFlashText = '检查失败，点击重试';
+          updateFlashKind = 'error';
+          updateFlashNote = `检查更新失败（${updateState.error}），请检查网络后重试`;
           updateFlashTimer = setTimeout(() => {
             updateFlashText = '';
+            updateFlashKind = '';
+            updateFlashNote = '';
             rerenderActiveCard();
-          }, 3200);
+          }, 4500);
         }
       }
     } catch {
-      updateFlashText = 'Check failed';
+      updateFlashText = '检查失败，点击重试';
+      updateFlashKind = 'error';
+      updateFlashNote = '检查更新失败，请确认网络畅通后重试';
       updateFlashTimer = setTimeout(() => {
         updateFlashText = '';
+        updateFlashKind = '';
+        updateFlashNote = '';
         rerenderActiveCard();
-      }, 3200);
+      }, 4500);
     } finally {
       updateChecking = false;
       renderChips();
@@ -1956,36 +1984,58 @@
         tzGrp.appendChild(b);
       }
 
-      // Check / Apply Update button in the bottom-right corner of the Quota hover card
+      // Check / Apply Update button in the bottom-right corner of the Quota hover card (Chinese UI + crisp SVG icons)
       const upd = updateState;
       const hasUpd = Boolean(upd && upd.hasUpdate);
       const needsRestart = Boolean(upd && upd.needsRestart && !hasUpd);
       const unseenUpd = hasUnseenUpdate();
       const busyUpd = updateChecking || updateApplying;
-      const updBtn = el('button', `quota-update-btn${hasUpd || needsRestart ? ' has-update' : ''}${busyUpd ? ' is-checking' : ''}`);
+      const isUpToDateFlash = updateFlashKind === 'up-to-date';
+      const updBtn = el(
+        'button',
+        `quota-update-btn${hasUpd || needsRestart ? ' has-update' : ''}${isUpToDateFlash ? ' is-up-to-date' : ''}${busyUpd ? ' is-checking' : ''}`,
+      );
       updBtn.type = 'button';
       updBtn.disabled = busyUpd;
       if (unseenUpd) updBtn.appendChild(el('i', 'quota-update-dot'));
-      updBtn.appendChild(svgEl('svg', { viewBox: '0 0 16 16', width: 11, height: 11, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, [
-        svgEl('path', { d: 'M13.5 7.5a5.5 5.5 0 1 0 1.2 3.6M13.5 3v4.5H9' }),
-      ]));
+
+      // Clean geometric 16x16 SVG icons (zero overlap / clipping)
+      let updIcon;
+      if (isUpToDateFlash || needsRestart) {
+        updIcon = svgEl('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, [
+          svgEl('path', { d: 'M3.4 8.3L6.6 11.4L12.6 4.8' }),
+        ]);
+      } else if (hasUpd && !busyUpd) {
+        updIcon = svgEl('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, [
+          svgEl('path', { d: 'M8 2.6V10.2' }),
+          svgEl('path', { d: 'M5.2 7.5L8 10.3L10.8 7.5' }),
+          svgEl('path', { d: 'M3 12.8H13' }),
+        ]);
+      } else {
+        updIcon = svgEl('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, [
+          svgEl('path', { d: 'M12.8 8A4.8 4.8 0 1 1 11.4 4.6' }),
+          svgEl('path', { d: 'M11.4 2.3V4.6H9.1' }),
+        ]);
+      }
+      updBtn.appendChild(updIcon);
+
       const updLabel = updateApplying
-        ? 'Updating…'
+        ? '正在更新…'
         : updateChecking
-          ? 'Checking…'
+          ? '检查中…'
           : updateFlashText
             ? updateFlashText
             : needsRestart
-              ? `Updated v${upd.installedVersion} · Restart`
+              ? '已更新，点击去重启'
               : hasUpd
-                ? `Update v${upd.latestVersion}`
-                : 'Check update';
+                ? `立即更新 v${upd.latestVersion}`
+                : '检查更新';
       updBtn.appendChild(el('span', '', updLabel));
       updBtn.title = needsRestart
-        ? `Updated to v${upd.installedVersion}. Restart Antigravity Desktop to take effect.`
+        ? `已覆盖更新至 v${upd.installedVersion}，请重启 Antigravity 生效`
         : hasUpd
-          ? `Click to download & install v${upd.latestVersion} (current v${upd.currentVersion}).`
-          : `Check plugin.json for updates (current v${upd?.currentVersion || '1.0.0'})`;
+          ? `发现新版本 v${upd.latestVersion}（当前 v${upd.currentVersion}），点击自动下载覆盖更新`
+          : `检查 AGY PowerDashboard 更新（当前版本 v${upd?.currentVersion || '1.0.0'}）`;
 
       // Focusing or hovering the update control clears the red dot regardless of whether user updates
       const clearBadgeOnFocus = () => {
@@ -2014,6 +2064,28 @@
       bottomRow.appendChild(updBtn);
       resetRow.appendChild(modeGrp);
       resetRow.appendChild(bottomRow);
+
+      // Contextual Chinese update guidance banner (only visible when actionable or right after checking)
+      let noteText = '';
+      let noteCls = 'quota-update-note';
+      if (updateApplying) {
+        noteText = `正在下载并覆盖更新至 v${upd?.latestVersion || ''}，完成后保留全部历史数据…`;
+        noteCls += ' is-update';
+      } else if (needsRestart) {
+        noteText = `已覆盖更新至 v${upd.installedVersion}，请完全退出并重启 Antigravity 生效`;
+        noteCls += ' is-success';
+      } else if (hasUpd) {
+        noteText = `发现新版本 v${upd.latestVersion}（当前 v${upd.currentVersion}），点击「立即更新」自动下载覆盖`;
+        noteCls += ' is-update';
+      } else if (updateFlashNote) {
+        noteText = updateFlashNote;
+        if (updateFlashKind === 'up-to-date') noteCls += ' is-success';
+        else if (updateFlashKind === 'error') noteCls += ' is-error';
+      }
+      if (noteText) {
+        resetRow.appendChild(el('div', noteCls, noteText));
+      }
+
       frag.appendChild(resetRow);
       return frag;
     }
