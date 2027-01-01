@@ -332,29 +332,130 @@ details.sheet > summary::-webkit-details-marker { display: none; }
 .kv-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
 .kv-row span:first-child { color: var(--pt-sub); }
 
-/* Heatmap (7 x 48) */
-.heat, .strip {
+/* Clear Range-Aware Heatmap (24h hourly / 7d daily bars / 1m & all GitHub calendar) */
+.heat-hours {
   display: grid;
-  gap: clamp(2px, 0.38cqw, 4px);
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 5px;
+  align-items: end;
 }
-.heat { grid-template-rows: repeat(7, 1fr); }
-.heat i, .strip i {
-  aspect-ratio: 1;
-  display: block;
-  border-radius: clamp(1px, 0.32cqw, 4px);
+.heat-hour-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.heat-hour-cell i {
+  width: 100%;
+  height: 28px;
+  border-radius: 6px;
   background: var(--pt-cell);
-  max-height: 16px;
+  display: block;
 }
-.strip i { width: 100%; aspect-ratio: auto; height: clamp(10px, 1.8cqw, 17px); }
-.heat i:hover, .strip i:hover { outline: 1px solid var(--pt-focus); outline-offset: 1px; }
-.heat i[data-lvl="1"] { background: color-mix(in srgb, var(--pt-accent) 28%, var(--pt-cell)); }
-.heat i[data-lvl="2"] { background: color-mix(in srgb, var(--pt-accent) 52%, var(--pt-cell)); }
-.heat i[data-lvl="3"] { background: color-mix(in srgb, var(--pt-accent) 76%, var(--pt-cell)); }
-.heat i[data-lvl="4"] { background: var(--pt-accent); }
+.heat-hour-cell span {
+  font-size: 10.5px;
+  color: var(--pt-sub);
+  height: 14px;
+  line-height: 14px;
+}
 
-.axis { display: flex; justify-content: space-between; color: var(--pt-sub); font-size: 12px; margin-top: 7px; }
+.heat-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+  padding-top: 4px;
+}
+.heat-day-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.heat-day-val {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pt-fg);
+  min-height: 15px;
+  white-space: nowrap;
+}
+.heat-day-track {
+  width: 100%;
+  max-width: 44px;
+  height: 76px;
+  border-radius: 8px;
+  background: var(--pt-cell);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.heat-day-track i {
+  width: 100%;
+  border-radius: 6px;
+  background: var(--pt-accent);
+  display: block;
+  transition: height 0.2s ease;
+}
+.heat-day-lbl {
+  font-size: 11.5px;
+  color: var(--pt-fg);
+  font-weight: 500;
+}
+
+.heat-cal-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.heat-weekdays {
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--pt-sub);
+  align-items: center;
+  flex: none;
+  padding: 1px 0;
+}
+.heat-cal {
+  flex: 1;
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(12px, 1fr);
+  gap: 4px;
+}
+.heat-cal i {
+  aspect-ratio: 1;
+  max-height: 18px;
+  border-radius: 4px;
+  background: var(--pt-cell);
+  display: block;
+}
+.heat-cal i:hover, .heat-hour-cell i:hover { outline: 1px solid var(--pt-focus); outline-offset: 1px; }
+
+.heat-hour-cell i[data-lvl="1"], .heat-cal i[data-lvl="1"], .heat-legend i[data-lvl="1"] { background: color-mix(in srgb, var(--pt-accent) 28%, var(--pt-cell)); }
+.heat-hour-cell i[data-lvl="2"], .heat-cal i[data-lvl="2"], .heat-legend i[data-lvl="2"] { background: color-mix(in srgb, var(--pt-accent) 52%, var(--pt-cell)); }
+.heat-hour-cell i[data-lvl="3"], .heat-cal i[data-lvl="3"], .heat-legend i[data-lvl="3"] { background: color-mix(in srgb, var(--pt-accent) 76%, var(--pt-cell)); }
+.heat-hour-cell i[data-lvl="4"], .heat-cal i[data-lvl="4"], .heat-legend i[data-lvl="4"] { background: var(--pt-accent); }
+
+.heat-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--pt-sub);
+}
+.heat-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2.5px;
+  background: var(--pt-cell);
+  display: inline-block;
+}
+
+.axis { display: flex; justify-content: space-between; align-items: center; color: var(--pt-sub); font-size: 12px; margin-top: 9px; }
 
 /* Donut & Distribution */
 .distribution { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }

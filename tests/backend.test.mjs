@@ -386,12 +386,13 @@ test('/api/migrate + telemetry aggregator: migrates synthetic antigravity-pulse 
     const mig2 = await httpCall(port, { method: 'POST', path: API_ROUTES.MIGRATE, body: {} });
     assert.equal(mig2.json.migrated, true);
 
-    // Verify aggregator reads migrated ledger cleanly
+    // Verify aggregator reads migrated ledger cleanly (7d daily heatmap cells)
     const ov = await httpCall(port, { path: `${API_ROUTES.OVERVIEW}?range=7d` });
     assert.equal(ov.status, 200);
     assert.equal(ov.json.totals.requests, 2);
     assert.equal(ov.json.heatmap.length, 7);
-    assert.equal(ov.json.heatmap[0].length, 48);
+    assert.equal(ov.json.heatmap[0].kind, 'day-bar');
+    assert.equal(typeof ov.json.heatmap[0].tokens, 'number');
     assert.equal(ov.json.topActivity.skills[0].name, 'refactor');
 
     // Verify cache-drop anomaly detection in /api/request-logs

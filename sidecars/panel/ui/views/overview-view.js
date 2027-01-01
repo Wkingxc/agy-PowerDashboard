@@ -6,16 +6,19 @@
   APD.views = APD.views || {};
 
   const RANGES = [
-    { id: 'cycle', zh: '本轮周限额内用量', en: 'Current Weekly Cycle' },
-    { id: 'today', zh: '今天', en: 'Today' },
-    { id: '24h', zh: '最近 24 小时', en: 'Last 24 Hours' },
-    { id: 'week', zh: '本周', en: 'This Week' },
-    { id: '7d', zh: '近 7 天', en: 'Last 7 Days' },
-    { id: 'month', zh: '本月', en: 'This Month' },
-    { id: '30d', zh: '近 30 天', en: 'Last 30 Days' },
-    { id: 'all', zh: '全部', en: 'All Time' },
-    { id: 'custom', zh: '自定义', en: 'Custom' },
+    { id: '24h', zh: '近 24 小时', en: 'Last 24h' },
+    { id: '7d', zh: '近 7 天', en: 'Last 7d' },
+    { id: '30d', zh: '近 1 个月', en: 'Last 1m' },
+    { id: 'all', zh: '全部', en: 'All' },
   ];
+
+  function normalizeUiRange(rangeId) {
+    if (rangeId === '24h' || rangeId === 'today') return '24h';
+    if (rangeId === '7d' || rangeId === 'week' || rangeId === 'cycle') return '7d';
+    if (rangeId === '30d' || rangeId === 'month' || rangeId === '90d') return '30d';
+    if (rangeId === 'all') return 'all';
+    return '7d';
+  }
 
   const DONUT_COLORS = [
     'var(--pt-accent)',
@@ -115,57 +118,104 @@
 
   function renderHeatmap(st, ov, isEn) {
     const metric = st.heatmapMetric || 'tokens';
+    const esc = APD.icons.esc;
+    const prefs = st.preferences;
     const raw = Array.isArray(ov.heatmap) && ov.heatmap.length ? ov.heatmap : [];
-    const totalCells = 7 * 48;
-    const cells = [];
 
-    if (raw.length && Array.isArray(raw[0])) {
-      // 2D 7x48 numeric matrix from aggregator.mjs; .heat uses grid-auto-flow: column (7 rows per col)
-      const rows = raw.length;
-      const cols = raw[0].length || 48;
-      for (let c = 0; c < cols; c++) {
-        for (let r = 0; r < rows; r++) {
-          const val = Number(raw[r] && raw[r][c] ? raw[r][c] : 0);
-          cells.push({ val: val, label: 'D' + (r + 1) + ' · #' + (c + 1) });
-        }
-      }
+    const valOf = function (entry) {
+      if (!entry || typeof entry !== 'object') return Number(entry || 0);
+      if (metric === 'requests') return Number(entry.requests || 0);
+      if (metric === 'cost') return Number(entry.costUsd || entry.cost || 0);
+      return Number(entry.tokens || entry.value || 0);
+    };
+    const fmtVal = function (v) {
+      if (metric === 'cost') return APD.i18n.fmtCost(v, prefs);
+      if (metric === 'requests') return Number(v || 0).toLocaleString() + (isEn ? ' reqs' : ' 次请求');
+      return APD.i18n.fmtTokens(v);
+    };
+    const lvlOf = function (v, maxVal) {
+      if (!(v > 0)) return 0;
+      const ratio = v / Math.max(1e-9, maxVal);
+      return ratio > 0.75 ? 4 : ratio > 0.45 ? 3 : ratio > 0.18 ? 2 : 1;
+    };
+
+    const kind = raw[0] && typeof raw[0] === 'object' ? raw[0].kind : '';
+    const maxVal = Math.max.apply(null, raw.map(valOf).concat([0]));
+    const activeCount = raw.filter(function (x) { return valOf(x) > 0; }).length;
+    let subtitle = '';
+    let bodyHtml = '';
+
+    if (kind === 'hour') {
+      subtitle = isEn
+        ? 'Past 24 hours · 1 block = 1 hour · ' + activeCount + ' active hours'
+        : '近 24 小时 · 每格 1 小时 · 活跃 ' + activeCount + ' 小时';
+      const cellsHtml = raw.map(function (c) {
+        const v = valOf(c);
+        const lvl = lvlOf(v, maxVal);
+        const tip = (c.date || c.label || '') + ' · ' + fmtVal(v);
+        return '<div class="heat-hour-cell" title="' + esc(tip) + '">' +
+          '<i data-lvl="' + lvl + '"></i>' +
+          '<span>' + esc(c.label && (c.label.endsWith('00') && Number(c.label.slice(0, 2)) % 4 === 0) ? c.label.slice(0, 2) : '') + '</span>' +
+          '</div>';
+      }).join('');
+      bodyHtml = '<div class="heat-hours">' + cellsHtml + '</div>';
+    } else if (kind === 'day-bar') {
+      const wdNames = isEn ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] : ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+      subtitle = isEn
+        ? 'Past 7 days · 1 bar = 1 day · ' + activeCount + ' active days'
+        : '近 7 天 · 每日活跃量 · 活跃 ' + activeCount + ' 天';
+      const barsHtml = raw.map(function (c) {
+        const v = valOf(c);
+        const pct = maxVal > 0 && v > 0 ? Math.max(8, Math.round((v / maxVal) * 100)) : 0;
+        const wd = wdNames[Number(c.dow) || 0] || '';
+        const tip = (c.date || '') + ' (' + wd + ') · ' + fmtVal(v);
+        return '<div class="heat-day-col" title="' + esc(tip) + '">' +
+          '<span class="heat-day-val">' + esc(v > 0 ? (metric === 'cost' ? APD.i18n.fmtCost(v, prefs) : metric === 'requests' ? String(v) : APD.i18n.fmtTokens(v)) : '') + '</span>' +
+          '<div class="heat-day-track"><i style="height:' + pct + '%"></i></div>' +
+          '<span class="heat-day-lbl">' + esc(c.label || '') + '</span>' +
+          '<small>' + esc(wd) + '</small>' +
+          '</div>';
+      }).join('');
+      bodyHtml = '<div class="heat-days">' + barsHtml + '</div>';
     } else {
-      for (let i = 0; i < totalCells; i++) {
-        const entry = raw[i];
-        if (typeof entry === 'number') {
-          cells.push({ val: entry, label: '' });
-        } else {
-          const obj = entry || {};
-          const val = metric === 'requests'
-            ? Number(obj.requests || 0)
-            : metric === 'cost'
-              ? Number(obj.costUsd || obj.cost || 0)
-              : Number(obj.tokens || obj.value || 0);
-          cells.push({ val: val, label: obj.label || obj.date || '' });
-        }
-      }
+      // GitHub-style calendar grid: 7 rows (Mon..Sun), 1 cell = 1 calendar day
+      const weeks = Math.max(1, Math.ceil(raw.length / 7));
+      subtitle = isEn
+        ? '1 cell = 1 day · ' + weeks + ' weeks · ' + activeCount + ' active days'
+        : '每格代表 1 天 · 近 ' + weeks + ' 周 · 活跃 ' + activeCount + ' 天';
+      const cellsHtml = raw.map(function (c) {
+        const v = valOf(c);
+        const lvl = lvlOf(v, maxVal);
+        const tip = (c.date || c.label || '') + ' · ' + fmtVal(v);
+        return '<i data-lvl="' + lvl + '" title="' + esc(tip) + '"></i>';
+      }).join('');
+      const firstDate = raw[0] && raw[0].date ? raw[0].date : '';
+      const lastDate = raw.length && raw[raw.length - 1].date ? raw[raw.length - 1].date : '';
+      const wdCol = isEn
+        ? '<span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span>Sun</span>'
+        : '<span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span>';
+      bodyHtml = '<div class="heat-cal-wrap">' +
+        '<div class="heat-weekdays">' + wdCol + '</div>' +
+        '<div class="heat-cal" style="--weeks:' + weeks + '">' + cellsHtml + '</div>' +
+        '</div>' +
+        '<div class="axis">' +
+        '<span>' + esc(firstDate || (isEn ? 'Earlier' : '较早')) + '</span>' +
+        '<span class="heat-legend">' + (isEn ? 'Less' : '少') +
+        '<i data-lvl="0"></i><i data-lvl="1"></i><i data-lvl="2"></i><i data-lvl="3"></i><i data-lvl="4"></i>' +
+        (isEn ? 'More' : '多') + '</span>' +
+        '<span>' + esc(lastDate || (isEn ? 'Today' : '今天')) + '</span>' +
+        '</div>';
     }
-    const maxVal = Math.max.apply(null, cells.map(function (c) { return c.val; }).concat([1]));
-    const htmlCells = cells.map(function (c) {
-      let lvl = 0;
-      if (c.val > 0) {
-        const ratio = c.val / maxVal;
-        lvl = ratio > 0.75 ? 4 : ratio > 0.45 ? 3 : ratio > 0.18 ? 2 : 1;
-      }
-      const title = c.label ? c.label + ' · ' + (metric === 'cost' ? APD.i18n.fmtCost(c.val) : metric === 'requests' ? c.val : APD.i18n.fmtTokens(c.val)) : '';
-      return '<i data-lvl="' + lvl + '" title="' + APD.icons.esc(title) + '"></i>';
-    }).join('');
 
     return '<section class="sheet box">' +
       '<div class="line">' +
-      '<div><b>' + APD.icons.esc(APD.i18n.t('overview.dailyHeatmap')) + '</b><small style="display:block">' + (isEn ? '7×48 activity density' : '7×48 活跃密度分布') + '</small></div>' +
+      '<div><b>' + esc(APD.i18n.t('overview.dailyHeatmap')) + '</b><small style="display:block">' + esc(subtitle) + '</small></div>' +
       '<div class="segments" role="group">' +
       '<button type="button" data-ov-heat="tokens" aria-pressed="' + (metric === 'tokens') + '">Token</button>' +
       '<button type="button" data-ov-heat="requests" aria-pressed="' + (metric === 'requests') + '">' + (isEn ? 'Requests' : '请求') + '</button>' +
       '<button type="button" data-ov-heat="cost" aria-pressed="' + (metric === 'cost') + '">' + (isEn ? 'Cost' : '费用') + '</button>' +
       '</div></div>' +
-      '<div class="heat">' + htmlCells + '</div>' +
-      '<div class="axis"><span>' + (isEn ? 'Earlier' : '较早') + '</span><span>' + (isEn ? 'Recent' : '最近') + '</span></div>' +
+      bodyHtml +
       '</section>';
   }
 
@@ -199,21 +249,18 @@
     const tokSeries = daily.map(function (d) { return (d.inputTokens || 0) + (d.outputTokens || 0); });
     const costSeries = daily.map(function (d) { return d.estimatedCostUsd || d.costUsd || 0; });
 
-    // Range bar
+    // Range bar (4 clean ranges: 24h / 7d / 1m / all)
+    const activeRange = normalizeUiRange(st.range);
     const rangeOpts = RANGES.map(function (r) {
-      return '<option value="' + r.id + '"' + (st.range === r.id ? ' selected' : '') + '>' + esc(isEn ? r.en : r.zh) + '</option>';
+      return '<option value="' + r.id + '"' + (activeRange === r.id ? ' selected' : '') + '>' + esc(isEn ? r.en : r.zh) + '</option>';
     }).join('');
     const scopeText = isEn
-      ? (prefs.usageScope === 'account' ? 'Account scope' : 'Local scope') + ' · ' + byProject.length + ' projects'
-      : (prefs.usageScope === 'account' ? '账号范围' : '本机范围') + ' · ' + byProject.length + ' 个项目';
+      ? (prefs.usageScope === 'account' ? 'Account scope' : 'Local scope') + ' · ' + byProject.length + ' sessions'
+      : (prefs.usageScope === 'account' ? '账号范围' : '本机范围') + ' · ' + byProject.length + ' 个会话';
 
     let html = '<div class="line filters">' +
       '<div class="period">' +
       '<select data-ov-range aria-label="Time Range">' + rangeOpts + '</select>' +
-      (st.range === 'custom'
-        ? '<input type="date" data-ov-from value="' + esc(st.customFrom) + '" aria-label="From">' +
-          '<input type="date" data-ov-to value="' + esc(st.customTo) + '" aria-label="To">'
-        : '') +
       '</div>' +
       '<small data-scope>' + esc(scopeText) + '</small>' +
       '</div>';
@@ -330,16 +377,19 @@
       '<div class="parts">' + renderParts(costSlices, function (v) { return APD.i18n.fmtCost(v, prefs); }) + '</div></div></div>' +
       '</section>';
 
-    // Project Usage Strips
+    // Session Usage Strips (shows real session title; hover reveals exact ID)
     const maxProjTok = Math.max.apply(null, byProject.map(function (p) { return (p.inputTokens || 0) + (p.outputTokens || 0) + (p.tokens || 0); }).concat([1]));
-    html += '<section class="sheet box"><div class="line"><b>' + esc(APD.i18n.t('overview.projectBreakdown')) + '</b><small>' + byProject.length + (isEn ? ' workspaces' : ' 个项目') + '</small></div>';
+    html += '<section class="sheet box"><div class="line"><b>' + (isEn ? 'Session Usage' : '会话用量') + '</b><small>' + byProject.length + (isEn ? ' sessions' : ' 个会话') + '</small></div>';
     if (!byProject.length) {
       html += '<div class="blank"><small>' + esc(APD.i18n.t('common.empty')) + '</small></div>';
     } else {
       html += '<div class="tracks">' + byProject.slice(0, 8).map(function (p, idx) {
         const tok = p.tokens != null ? p.tokens : (p.inputTokens || 0) + (p.outputTokens || 0);
         const w = Math.max(3, Math.round((tok / maxProjTok) * 100));
-        return '<div class="track"><span>' + esc(maskName(p.project || p.name, prefs.maskProjectNames, idx)) + '</span>' +
+        const displayName = maskName(p.title || p.project || p.name, prefs.maskProjectNames, idx);
+        const idText = p.conversationId || p.conversationHash || p.project || '';
+        const hoverTip = idText ? displayName + '\nID: ' + idText : displayName;
+        return '<div class="track" title="' + esc(hoverTip) + '"><span>' + esc(displayName) + '</span>' +
           '<div class="track-bar"><i style="width:' + w + '%"></i></div>' +
           '<b>' + APD.i18n.fmtTokens(tok) + '</b></div>';
       }).join('') + '</div>';

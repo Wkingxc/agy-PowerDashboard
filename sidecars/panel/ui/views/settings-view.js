@@ -115,13 +115,11 @@
     { key: 'barGithub', group: 'bar', section: 'extras', kind: 'switch', kw: 'github link 仓库链接' },
 
     // 3. usage
-    { key: 'defaultRange', group: 'usage', section: 'stats', kind: 'select', kw: 'default range cycle week month 时间范围', options: [
-      { v: 'cycle', zh: '本轮周限额周期', en: 'Weekly Cycle' },
-      { v: 'today', zh: '今天', en: 'Today' },
-      { v: '24h', zh: '最近 24 小时', en: 'Last 24h' },
-      { v: '7d', zh: '近 7 天', en: 'Last 7 Days' },
-      { v: '30d', zh: '近 30 天', en: 'Last 30 Days' },
-      { v: 'all', zh: '全部', en: 'All Time' },
+    { key: 'defaultRange', group: 'usage', section: 'stats', kind: 'select', kw: 'default range 24h 7d 1m all 时间范围', options: [
+      { v: '24h', zh: '近 24 小时', en: 'Last 24h' },
+      { v: '7d', zh: '近 7 天', en: 'Last 7d' },
+      { v: '30d', zh: '近 1 个月', en: 'Last 1m' },
+      { v: 'all', zh: '全部', en: 'All' },
     ] },
     { key: 'usageScope', group: 'usage', section: 'stats', kind: 'select', kw: 'usage scope local account 统计范围', options: [
       { v: 'local', zh: '仅本机记录', en: 'Local Only' },

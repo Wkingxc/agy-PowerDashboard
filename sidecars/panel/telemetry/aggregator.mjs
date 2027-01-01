@@ -1,5 +1,6 @@
 // Telemetry aggregator powering /api/metrics, /api/overview, /api/sessions,
 // /api/session-audit, and /api/request-logs.
+import { createHash } from 'node:crypto';
 import { USAGE_TIME_RANGES } from '../../../shared/constants.mjs';
 import {
   buildMetricsPayload,
@@ -844,20 +845,48 @@ export class TelemetryAggregator {
     return payload;
   }
 
-  async getOverview({ range = 'cycle', scope = 'local', from = null, to = null } = {}) {
+  async _buildSessionHashLookup() {
+    const [liveList, historyList] = await Promise.all([
+      this._getLiveSessions().catch(() => []),
+      this.ledgerReader.readHistorySessions().catch(() => []),
+    ]);
+    const lookup = new Map();
+    const put = (item) => {
+      if (!item?.id) return;
+      const title = typeof item.title === 'string' && item.title.trim() && !/^Session [0-9a-f]{8}$/i.test(item.title.trim())
+        ? item.title.trim()
+        : null;
+      const existing = lookup.get(createHash('sha256').update(item.id.toLowerCase()).digest('hex'));
+      const entry = {
+        id: item.id,
+        title: title || existing?.title || item.title || null,
+      };
+      for (const variant of new Set([item.id, item.id.toLowerCase(), item.id.toUpperCase()])) {
+        const h = createHash('sha256').update(variant).digest('hex');
+        lookup.set(h, entry);
+      }
+    };
+    for (const h of historyList) put(h);
+    for (const l of liveList) put(l);
+    return lookup;
+  }
+
+  async getOverview({ range = '7d', scope = 'local', from = null, to = null } = {}) {
     const prefs = await this.preferencesStore?.get().catch(() => ({})) || {};
-    const [{ groups }, usageData, topActivity] = await Promise.all([
+    const [{ groups }, usageData, topActivity, sessionLookup] = await Promise.all([
       this._refreshLiveQuota(false),
       this.ledgerReader.readUsageRecords({
         scope,
         accountHash: scope === 'account' ? this._lastUserStatus?.identity || null : null,
       }),
       this.ledgerReader.readInsightsActivity(),
+      this._buildSessionHashLookup(),
     ]);
 
+    const nowMs = this.now();
     const primaryWeekly = (groups.find((g) => /gemini/i.test(g.id)) || groups[0])?.windows?.weekly || null;
     const bounds = resolveRangeBounds(range, {
-      now: this.now(),
+      now: nowMs,
       from,
       to,
       weeklyResetAt: primaryWeekly?.resetAt || null,
@@ -877,10 +906,9 @@ export class TelemetryAggregator {
     let datedCount = 0;
 
     const dailyMap = new Map();
+    const hourlyMap = new Map();
     const modelMap = new Map();
     const projectMap = new Map();
-    // 7 days (0=Sun..6=Sat) x 48 half-hour slots (0..47)
-    const heatmapGrid = Array.from({ length: 7 }, () => new Array(48).fill(0));
 
     for (const r of filtered) {
       const inputTokens = r.uncached + r.cacheRead + r.cacheWrite;
@@ -903,9 +931,12 @@ export class TelemetryAggregator {
         dailyMap.set(dayKey, dayEntry);
 
         const dt = new Date(r.at);
-        const dow = dt.getDay();
-        const bin = dt.getHours() * 2 + (dt.getMinutes() >= 30 ? 1 : 0);
-        heatmapGrid[dow][bin] += inputTokens + r.output;
+        const hourKey = `${dayKey} ${String(dt.getHours()).padStart(2, '0')}:00`;
+        const hEntry = hourlyMap.get(hourKey) || { date: hourKey, tokens: 0, requests: 0, costUsd: 0 };
+        hEntry.tokens += inputTokens + r.output;
+        hEntry.requests++;
+        hEntry.costUsd += costUsd;
+        hourlyMap.set(hourKey, hEntry);
       }
 
       const mEntry = modelMap.get(r.model) || { model: r.model, requests: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 };
@@ -916,13 +947,88 @@ export class TelemetryAggregator {
       mEntry.costUsd += costUsd;
       modelMap.set(r.model, mEntry);
 
-      const projKey = r.project || r.conversationHash.slice(0, 12);
-      const pEntry = projectMap.get(projKey) || { project: prefs.maskProjectNames ? `proj-${projKey.slice(0, 6)}` : projKey, requests: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+      const sessionMeta = sessionLookup.get(r.conversationHash) || null;
+      const projKey = r.conversationHash || r.project || 'unknown';
+      const resolvedTitle = sessionMeta?.title || r.project || null;
+      const displayName = prefs.maskProjectNames
+        ? `session-${projKey.slice(0, 6)}`
+        : (resolvedTitle || projKey.slice(0, 12));
+      const pEntry = projectMap.get(projKey) || {
+        project: displayName,
+        title: resolvedTitle,
+        conversationId: sessionMeta?.id || null,
+        conversationHash: r.conversationHash || null,
+        requests: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+      };
       pEntry.requests++;
       pEntry.inputTokens += inputTokens;
       pEntry.outputTokens += r.output;
       pEntry.costUsd += costUsd;
       projectMap.set(projKey, pEntry);
+    }
+
+    // Build clear, range-aware heatmap cells ({ kind, date, label, dow, tokens, requests, costUsd })
+    const heatmap = [];
+    if (bounds.range === '24h' || bounds.range === 'today') {
+      const endHour = new Date(nowMs);
+      endHour.setMinutes(0, 0, 0);
+      for (let i = 23; i >= 0; i--) {
+        const slot = new Date(endHour.getTime() - i * 3600 * 1000);
+        const dayKey = formatDateKey(slot.getTime());
+        const hh = String(slot.getHours()).padStart(2, '0');
+        const hourKey = `${dayKey} ${hh}:00`;
+        const h = hourlyMap.get(hourKey);
+        heatmap.push({
+          kind: 'hour',
+          date: hourKey,
+          label: `${hh}:00`,
+          tokens: h ? h.tokens : 0,
+          requests: h ? h.requests : 0,
+          costUsd: h ? Math.round(h.costUsd * 1e4) / 1e4 : 0,
+        });
+      }
+    } else if (bounds.range === '7d') {
+      const todayStart = new Date(nowMs);
+      todayStart.setHours(0, 0, 0, 0);
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(todayStart.getTime() - i * DAY_MS);
+        const key = formatDateKey(d.getTime());
+        const entry = dailyMap.get(key);
+        heatmap.push({
+          kind: 'day-bar',
+          date: key,
+          label: key.slice(5),
+          dow: d.getDay(),
+          tokens: entry ? entry.inputTokens + entry.outputTokens : 0,
+          requests: entry ? entry.requests : 0,
+          costUsd: entry ? Math.round(entry.costUsd * 1e4) / 1e4 : 0,
+        });
+      }
+    } else {
+      // GitHub-style calendar grid: 1 cell = 1 calendar day, aligned to Monday..Sunday rows
+      const weeks = bounds.range === '30d' || bounds.range === 'month' ? 5 : 12;
+      const todayStart = new Date(nowMs);
+      todayStart.setHours(0, 0, 0, 0);
+      const todayDowMon = (todayStart.getDay() + 6) % 7; // Mon=0 .. Sun=6
+      const totalDays = (weeks - 1) * 7 + (todayDowMon + 1);
+      const startDayMs = todayStart.getTime() - (totalDays - 1) * DAY_MS;
+      for (let i = 0; i < totalDays; i++) {
+        const d = new Date(startDayMs + i * DAY_MS);
+        const key = formatDateKey(d.getTime());
+        const entry = dailyMap.get(key);
+        heatmap.push({
+          kind: 'calendar-day',
+          date: key,
+          label: key.slice(5),
+          dow: (d.getDay() + 6) % 7, // Mon=0 .. Sun=6
+          tokens: entry ? entry.inputTokens + entry.outputTokens : 0,
+          requests: entry ? entry.requests : 0,
+          costUsd: entry ? Math.round(entry.costUsd * 1e4) / 1e4 : 0,
+        });
+      }
     }
 
     const daily = [...dailyMap.values()]
@@ -956,7 +1062,7 @@ export class TelemetryAggregator {
           name: g.name,
           weekly: g.windows?.weekly || { available: false },
           session5h: g.windows?.['5h'] || { available: false },
-          forecastWeekly: computeQuotaForecast(g.windows?.weekly, this.now(), 7 * DAY_MS),
+          forecastWeekly: computeQuotaForecast(g.windows?.weekly, nowMs, 7 * DAY_MS),
         }))
       : null;
 
@@ -973,7 +1079,7 @@ export class TelemetryAggregator {
         cacheHitRate: totalInput > 0 ? Math.round((totalCached / totalInput) * 1000) / 1000 : null,
       },
       daily,
-      heatmap: heatmapGrid,
+      heatmap,
       byModel,
       byProject,
       topActivity,
@@ -1053,7 +1159,10 @@ export class TelemetryAggregator {
 
   async getRequestLogs({ page = 1, pageSize = 50, model = '', project = '', q = '', anomalyOnly = false } = {}) {
     const prefs = await this.preferencesStore?.get().catch(() => ({})) || {};
-    const { records } = await this.ledgerReader.readUsageRecords({ scope: prefs.usageScope || 'local' });
+    const [{ records }, sessionLookup] = await Promise.all([
+      this.ledgerReader.readUsageRecords({ scope: prefs.usageScope || 'local' }),
+      this._buildSessionHashLookup(),
+    ]);
 
     const sorted = [...records].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
 
@@ -1069,12 +1178,14 @@ export class TelemetryAggregator {
         const cacheDrop = prevHit !== undefined && prevHit >= 0.5 && hitRate !== null && prevHit - hitRate >= 0.35;
         if (hitRate !== null) convLastHit.set(r.conversationHash, hitRate);
         const { costUsd, savedUsd } = this._estimateRecordCost(r, prefs);
-        const proj = r.project || r.conversationHash.slice(0, 12);
+        const sessionMeta = sessionLookup.get(r.conversationHash) || null;
+        const proj = sessionMeta?.title || r.project || r.conversationHash.slice(0, 12);
         return {
           id: r.id,
           at: r.at ? new Date(r.at).toISOString() : null,
           model: r.model,
-          project: prefs.maskProjectNames ? `proj-${proj.slice(0, 6)}` : proj,
+          project: prefs.maskProjectNames ? `proj-${r.conversationHash.slice(0, 6)}` : proj,
+          conversationId: sessionMeta?.id || null,
           uncachedTokens: r.uncached,
           cachedTokens: r.cacheRead,
           cacheWriteTokens: r.cacheWrite,

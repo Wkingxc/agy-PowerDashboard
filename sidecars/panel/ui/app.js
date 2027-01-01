@@ -635,7 +635,15 @@
 
     if (prefRes && prefRes.preferences) {
       APD.state.setPreferences(prefRes.preferences, prefRes.modifiedKeys);
-      APD.state.set({ range: prefRes.preferences.defaultRange || 'cycle' }, 'init-range');
+      const rawRange = prefRes.preferences.defaultRange || '7d';
+      const normalizedRange = (rawRange === '24h' || rawRange === 'today')
+        ? '24h'
+        : (rawRange === '30d' || rawRange === 'month' || rawRange === '90d')
+          ? '30d'
+          : rawRange === 'all'
+            ? 'all'
+            : '7d';
+      APD.state.set({ range: normalizedRange }, 'init-range');
     }
     if (integRes) APD.state.set({ integration: integRes });
 

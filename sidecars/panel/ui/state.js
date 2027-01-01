@@ -82,7 +82,7 @@
     settingsGroup: 'general',
     settingsFilter: 'group', // 'group' | 'modified' | 'search'
     settingsQuery: '',
-    range: 'cycle',
+    range: '7d',
     customFrom: '',
     customTo: '',
     heatmapMetric: 'tokens', // 'tokens' | 'requests' | 'cost'
