@@ -130,25 +130,46 @@ function parseProtoSeconds(val) {
   return null;
 }
 
+function medianOf(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
 function summarizeLiveTrajectorySteps(steps = [], modelAliases = null) {
   if (!Array.isArray(steps) || !steps.length) return null;
   let model = null;
+  let totalUncached = 0;
   let totalInput = 0;
   let totalCached = 0;
   let totalCacheWrite = 0;
   let totalOutput = 0;
   let rounds = 0;
+  let requests = 0;
+  let compactions = 0;
+  let bloatCount = 0;
   let latestContextUsed = 0;
   let latestMaxTokens = 0;
   let latestTps = null;
+  let peakTps = null;
   let totalMeasuredOut = 0;
   let totalMeasuredSec = 0;
+  let totalE2eSec = 0;
   let latestTtftSec = null;
+  const ttftSamples = [];
+  const recentTps = [];
+  const contextTrend = [];
+  let pendingCompactionMark = false;
 
   for (const step of steps) {
     if (!step || typeof step !== 'object') continue;
     const type = String(step.type || '').toUpperCase();
     if (type.includes('USER_INPUT')) rounds += 1;
+    if (type.includes('COMPACT') || type.includes('CHECKPOINT')) {
+      compactions += 1;
+      pendingCompactionMark = true;
+    }
 
     const meta = step.metadata || {};
     const usage = meta.modelUsage || meta.usage || null;
@@ -168,14 +189,29 @@ function summarizeLiveTrajectorySteps(steps = [], modelAliases = null) {
       const out = Math.max(0, Number(usage.outputTokens) || 0);
       const reqInput = uncached + cacheRead + cacheWrite;
       if (reqInput > 0 || out > 0) {
+        requests += 1;
+        totalUncached += uncached;
         totalInput += reqInput;
         totalCached += cacheRead;
         totalCacheWrite += cacheWrite;
         totalOutput += out;
+        const prevCtx = latestContextUsed;
         latestContextUsed = reqInput + out;
+        if (uncached >= 20000 && prevCtx > 0 && latestContextUsed - prevCtx >= 20000) {
+          bloatCount += 1;
+        }
+        const dropped = prevCtx > 0 && latestContextUsed < prevCtx * 0.72;
+        contextTrend.push({
+          tokens: reqInput,
+          compaction: pendingCompactionMark || dropped,
+        });
+        pendingCompactionMark = false;
       }
       const ttft = parseProtoSeconds(meta.timeToFirstToken ?? usage.timeToFirstToken);
-      if (ttft !== null && ttft > 0) latestTtftSec = ttft;
+      if (ttft !== null && ttft > 0) {
+        latestTtftSec = ttft;
+        ttftSamples.push(ttft);
+      }
 
       let durSec = parseProtoSeconds(meta.generationDuration ?? meta.duration ?? usage.duration);
       if (durSec === null) {
@@ -185,9 +221,13 @@ function summarizeLiveTrajectorySteps(steps = [], modelAliases = null) {
       if (durSec !== null && durSec >= 0.2 && out >= 8) {
         const rate = out / durSec;
         if (Number.isFinite(rate) && rate > 0 && rate < 5000) {
-          latestTps = Math.round(rate * 10) / 10;
+          const rounded = Math.round(rate * 10) / 10;
+          latestTps = rounded;
+          if (peakTps === null || rounded > peakTps) peakTps = rounded;
+          recentTps.push(rounded);
           totalMeasuredOut += out;
           totalMeasuredSec += durSec;
+          totalE2eSec += durSec + (ttft || 0);
         }
       }
     }
@@ -199,26 +239,38 @@ function summarizeLiveTrajectorySteps(steps = [], modelAliases = null) {
   const usedTokens = latestContextUsed || composition.usedTokens || 0;
   const percent = maxTokens > 0 ? Math.min(100, Math.round((usedTokens / maxTokens) * 1000) / 10) : 0;
   const sessionTps = totalMeasuredSec > 0 ? Math.round((totalMeasuredOut / totalMeasuredSec) * 10) / 10 : latestTps;
+  const e2eTps = totalE2eSec > 0 ? Math.round((totalMeasuredOut / totalE2eSec) * 10) / 10 : null;
+  const ttftP50 = medianOf(ttftSamples);
   const totalTokens = totalInput + totalOutput;
 
   return {
     model,
+    requests,
     tps: latestTps ?? sessionTps,
     sessionTps,
-    ttftSeconds: latestTtftSec,
+    e2eTps,
+    peakTps,
+    recentTps: recentTps.slice(-24),
+    ttftSeconds: ttftP50 ?? latestTtftSec,
+    latestTtftSeconds: latestTtftSec,
     outputTokens: totalOutput,
     inputTokens: totalInput,
+    uncachedTokens: totalUncached,
     cachedTokens: totalCached,
     cacheWriteTokens: totalCacheWrite,
     totalTokens,
     hitRate: totalInput > 0 ? totalCached / totalInput : null,
     rounds,
     steps: steps.length,
+    compactions,
+    bloatCount,
+    contextTrend: contextTrend.slice(-60),
     context: {
       usedTokens,
       maxTokens,
       percent,
       rounds,
+      steps: steps.length,
       segments: composition.segments,
     },
   };
@@ -401,29 +453,57 @@ export class TelemetryAggregator {
 
     const sessionTotalTokens = activeSession?.totalTokens
       ?? ((activeSession?.inputTokens || 0) + (activeSession?.outputTokens || 0));
+    const sessionUncached = activeSession?.uncachedTokens
+      ?? Math.max(0, (activeSession?.inputTokens || 0) - (activeSession?.cachedTokens || 0) - (activeSession?.cacheWriteTokens || 0));
+
+    // Quota hover card focuses on Gemini only (exclude Claude/3p from hover card display)
+    const geminiGroup = groups.find((g) => resolveQuotaFamily(`${g.id || ''} ${g.name || ''}`) === 'gemini')
+      || groups.find((g) => /gemini/i.test(String(g.id || g.name || '')))
+      || primaryGroup;
+    const gFiveWin = geminiGroup?.windows?.['5h'] || sessionWin || null;
+    const gWeekWin = geminiGroup?.windows?.weekly || weeklyWin || null;
+    const nowMs = this.now();
+    const cycleRemainingOf = (win, durationMs) => {
+      const resetMs = Date.parse(win?.resetAt || win?.resetTime || '');
+      if (!Number.isFinite(resetMs) || resetMs <= nowMs) return null;
+      return Math.max(0, Math.min(1, (resetMs - nowMs) / durationMs));
+    };
 
     const payload = buildMetricsPayload({
-      timestamp: this.now(),
+      timestamp: nowMs,
       connected,
       model: activeSession?.model || null,
       speed: {
         tokensPerSec: activeSession?.tps ?? null,
         sessionTokensPerSec: activeSession?.sessionTps ?? activeSession?.tps ?? null,
+        e2eTokensPerSec: activeSession?.e2eTps ?? null,
+        peakTokensPerSec: activeSession?.peakTps ?? null,
+        recentTps: Array.isArray(activeSession?.recentTps) ? activeSession.recentTps : [],
         ttftSeconds: activeSession?.ttftSeconds ?? null,
+        latestTtftSeconds: activeSession?.latestTtftSeconds ?? null,
         outputTokens: activeSession?.outputTokens ?? 0,
         durationMs: 0,
       },
       context: {
         usedTokens: normCtx.usedTokens,
         maxTokens: normCtx.maxTokens,
+        remainingTokens: Math.max(0, normCtx.maxTokens - normCtx.usedTokens),
         percent: normCtx.percent,
         rounds: activeSession?.rounds ?? 0,
+        steps: activeSession?.steps ?? 0,
+        requests: activeSession?.requests ?? 0,
+        compactions: activeSession?.compactions ?? 0,
+        bloatCount: activeSession?.bloatCount ?? 0,
         segments: normCtx.segments,
+        composition: activeSession?.contextComposition || null,
+        trend: Array.isArray(activeSession?.contextTrend) ? activeSession.contextTrend : [],
       },
       cache: {
         totalTokens: sessionTotalTokens,
         readTokens: activeSession?.cachedTokens ?? 0,
+        uncachedTokens: sessionUncached,
         writeTokens: activeSession?.cacheWriteTokens ?? 0,
+        outputTokens: activeSession?.outputTokens ?? 0,
         hitRate: activeSession?.hitRate ?? null,
       },
       quota: {
@@ -432,6 +512,18 @@ export class TelemetryAggregator {
         activeGroupId: primaryGroup?.id || null,
         activeFamily,
         resetAt: weeklyWin?.resetAt || sessionWin?.resetAt || null,
+        fiveHour: gFiveWin ? {
+          available: gFiveWin.available !== false,
+          remaining: typeof gFiveWin.remaining === 'number' ? gFiveWin.remaining : null,
+          resetAt: gFiveWin.resetAt || gFiveWin.resetTime || null,
+          cycleRemaining: cycleRemainingOf(gFiveWin, 5 * 3600 * 1000),
+        } : null,
+        weekly: gWeekWin ? {
+          available: gWeekWin.available !== false,
+          remaining: typeof gWeekWin.remaining === 'number' ? gWeekWin.remaining : null,
+          resetAt: gWeekWin.resetAt || gWeekWin.resetTime || null,
+          cycleRemaining: cycleRemainingOf(gWeekWin, 7 * DAY_MS),
+        } : null,
         forecast,
         groups: enrichedGroups,
         credits: this._lastUserStatus?.credits || null,

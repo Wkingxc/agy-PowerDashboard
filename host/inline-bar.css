@@ -713,180 +713,832 @@ svg.cat-badge .speed-bolt-icon {
   50% { opacity: 0.42; }
 }
 
-/* Hover / Pinned Detail Cards */
+/* Hover / Pinned Detail Cards — 1:1 parity with original agy-context-dashboard cards */
 .apd-card {
   position: fixed;
   inset: auto;
   margin: 0;
   z-index: 2147483000;
-  width: 316px;
+  width: 320px;
   max-width: calc(100vw - 24px);
   padding: 12px 14px;
   border-radius: 12px;
   background: var(--apd-card);
-  box-shadow: 0 8px 24px var(--apd-shadow);
+  box-shadow: 0 6px 20px var(--apd-shadow);
   border: 1px solid var(--apd-border);
   color: var(--apd-foreground);
   font-size: 12px;
   line-height: 1.45;
+  font-variant-numeric: tabular-nums;
 }
 
 .apd-card-context {
   width: 384px;
 }
 
-.apd-card-head {
+.apd-card dl {
+  margin: 0;
+}
+
+.heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding-bottom: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 7px;
   border-bottom: 1px solid var(--apd-separator);
+  font-weight: 600;
+  font-size: 11px;
 }
 
-.apd-card-title {
+.hero-label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  font-size: 12px;
-  color: var(--apd-foreground);
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--apd-muted);
 }
 
-.apd-card-sub {
+.tag {
   font-size: 11px;
+  font-weight: 400;
   color: var(--apd-muted);
   white-space: nowrap;
+}
+
+.heading .tag {
+  max-width: 55%;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 170px;
 }
 
-.apd-kv-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 12px;
-  margin: 0 0 8px;
+/* Segmented Toggle Controls */
+.composition-toggle,
+.style-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--apd-control);
+  flex: none;
 }
 
-.apd-kv {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.apd-kv-label {
-  font-size: 10.5px;
+.composition-toggle-btn {
+  border: 1px solid transparent;
+  background: none;
+  font: inherit;
+  font-size: 10px;
+  padding: 2px 6px;
+  margin: 0;
+  border-radius: 4px;
   color: var(--apd-muted);
+  line-height: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
-.apd-kv-val {
-  font-size: 12px;
+.composition-toggle-btn:hover {
+  color: var(--apd-hover-text);
+  background: var(--apd-hover);
+}
+
+.composition-toggle-btn[aria-pressed="true"] {
+  color: var(--apd-accent);
+  background: color-mix(in srgb, var(--apd-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--apd-accent) 45%, transparent);
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
+}
+
+.style-toggle-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 19px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--apd-muted);
+  opacity: 0.72;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.style-toggle-button:hover {
+  opacity: 1;
+  color: var(--apd-hover-text);
+  background: var(--apd-hover);
+}
+
+.style-toggle-button[aria-pressed="true"] {
+  opacity: 1;
   color: var(--apd-foreground);
+  background: var(--apd-card);
+  box-shadow: 0 1px 2px var(--apd-shadow);
 }
 
-/* Sparkline */
-.apd-sparkline {
-  width: 100%;
-  height: 46px;
-  display: block;
-  margin: 4px 0 8px;
-}
-
-.apd-sparkline-line {
+.style-toggle-button svg {
+  width: 14px;
+  height: 9px;
+  overflow: visible;
   fill: none;
-  stroke: var(--apd-bar-speed, var(--apd-accent));
-  stroke-width: 1.6;
+}
+
+.style-toggle-button .speed-pulse-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-.apd-sparkline-area {
-  fill: color-mix(in srgb, var(--apd-bar-speed, var(--apd-accent)) 14%, transparent);
+.style-toggle-button .speed-bolt-icon {
+  fill: currentColor;
   stroke: none;
 }
 
-/* Context 8-category stacked bar */
-.apd-seg-bar {
+.style-toggle-button[data-speed-style-choice="bolt"][aria-pressed="true"] {
+  color: var(--apd-bolt);
+}
+
+/* 1. Speed Hover Card */
+.heading.speed-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "label toggle" "rate trail";
+  align-items: end;
+  column-gap: 10px;
+  row-gap: 2px;
+  padding-bottom: 10px;
+  margin-bottom: 0;
+  font-weight: 400;
+}
+
+.speed-hero-label {
+  grid-area: label;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--apd-label);
+}
+
+.speed-hero-toggle {
+  grid-area: toggle;
+  justify-self: end;
+  align-self: center;
+}
+
+.speed-hero-rate {
+  grid-area: rate;
   display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: 4px;
+  white-space: nowrap;
+  line-height: 1.1;
+}
+
+.speed-hero-val {
+  font-size: 28px;
+  font-weight: 550;
+  letter-spacing: -0.03em;
+  color: var(--apd-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.speed-hero-unit {
+  font-size: 12px;
+  color: var(--apd-muted);
+}
+
+svg.dashboard-speed-trail {
+  grid-area: trail;
+  justify-self: end;
+  display: block;
+  width: 120px;
+  height: 46px;
+  fill: none;
+  stroke: none;
+  stroke-width: 0;
+  overflow: visible;
+}
+
+.speed-min-base {
+  stroke: var(--apd-separator);
+  stroke-width: 1;
+}
+
+.speed-min-area {
+  fill: color-mix(in srgb, var(--apd-accent) 14%, transparent);
+  stroke: none;
+}
+
+.speed-min-line {
+  fill: none;
+  stroke: var(--apd-accent);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.speed-min-dot {
+  fill: var(--apd-accent);
+  stroke: var(--apd-card);
+  stroke-width: 1;
+}
+
+.speed-bolt-area {
+  fill: color-mix(in srgb, var(--apd-bolt) 18%, transparent);
+  stroke: none;
+}
+
+.speed-bolt-line {
+  fill: none;
+  stroke: var(--apd-bolt);
+  stroke-width: 1.7;
+  stroke-linejoin: miter;
+  stroke-linecap: round;
+}
+
+.speed-bolt-tip {
+  fill: var(--apd-bolt);
+  stroke: var(--apd-card);
+  stroke-width: 0.7;
+  stroke-linejoin: round;
+}
+
+dl.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 9px;
+}
+
+dl.stats-grid.speed-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  row-gap: 8px;
+}
+
+dl.stats-grid > div {
+  display: block;
+  margin: 0;
+  min-width: 0;
+}
+
+dl.stats-grid dt {
+  font-size: 11px;
+  color: var(--apd-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 2px;
+}
+
+dl.stats-grid dd {
+  margin: 0;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--apd-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+dl.stats-grid strong {
+  font-weight: 600;
+}
+
+.speed-unit-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--apd-muted);
+}
+
+.ttft-latest {
+  color: var(--apd-muted);
+  font-weight: 400;
+}
+
+/* 2. Context Window Hover Card */
+.heading.context-hero {
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+  border-bottom: 0;
+}
+
+.context-hero-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.context-summary-val {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--apd-foreground);
+  white-space: nowrap;
+}
+
+.context-hero-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--apd-muted);
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+.context-submeta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+  margin-top: 7px;
+  min-width: 0;
+}
+
+.context-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--apd-control);
+  border: 1px solid transparent;
+  font-size: 10.5px;
+  line-height: 15px;
+  color: var(--apd-label);
+  white-space: nowrap;
+}
+
+.context-pill-rounds {
+  background: var(--apd-background);
+  border-color: var(--apd-border);
+  color: var(--apd-foreground);
+  font-weight: 500;
+}
+
+.context-compact-btn {
+  cursor: pointer;
+  font-weight: 500;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.context-compact-btn:hover:not(:disabled) {
+  background: var(--apd-hover);
+  color: var(--apd-foreground);
+  border-color: var(--apd-border);
+}
+
+.context-compact-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.context-bloat-pill {
+  color: var(--apd-warning);
+  background: color-mix(in srgb, var(--apd-warning) 14%, transparent);
+  font-weight: 600;
+}
+
+.track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--apd-track);
+  margin: 8px 0 0;
+  overflow: hidden;
+}
+
+.track i {
+  height: 100%;
+  display: block;
+  border-radius: 999px;
+  background: var(--apd-context-accent, var(--apd-accent));
+  width: 0;
+}
+
+.context-composition {
+  margin-top: 9px;
+}
+
+.composition-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--apd-label);
+}
+
+.composition-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+}
+
+.composition-source {
+  font-size: 10.5px;
+  color: var(--apd-muted);
+}
+
+.composition-pie-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+  padding: 4px 0 2px;
+}
+
+.composition-pie-box {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.composition-pie-svg {
   width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  fill: none;
+  stroke: none;
+}
+
+.composition-pie-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--apd-foreground) 9%, transparent);
+}
+
+.composition-pie-slice {
+  cursor: pointer;
+  stroke: none;
+  transform-origin: 70px 70px;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 130ms ease;
+}
+
+.composition-pie-readout {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+  padding: 16px;
+}
+
+.pie-readout-pct {
+  font-size: 19px;
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--apd-foreground);
+}
+
+.pie-readout-meta {
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--apd-muted);
+  white-space: nowrap;
+}
+
+.composition-meter {
+  display: flex;
+  gap: 2.5px;
   height: 7px;
   border-radius: 999px;
   overflow: hidden;
+  margin-top: 10px;
   background: var(--apd-track);
-  margin: 6px 0 8px;
 }
 
-.apd-seg-slice {
+.composition-meter i {
+  display: block;
   height: 100%;
-  min-width: 2px;
+  min-width: 3px;
+  border-radius: 3px;
 }
 
-.apd-seg-legend {
+.composition-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.composition-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.composition-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--apd-label);
+  min-width: 0;
+}
+
+.composition-row-val {
+  color: var(--apd-foreground);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.composition-legend {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 10px;
-  margin-bottom: 8px;
+  gap: 6px 14px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--apd-label);
 }
 
-.apd-seg-item {
+.composition-legend-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 11px;
-  color: var(--apd-label);
+  min-width: 0;
 }
 
-.apd-seg-name {
+.composition-legend-left {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
+  overflow: hidden;
+}
+
+.composition-legend-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.apd-seg-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+.composition-legend-val {
+  font-size: 11.5px;
+  color: var(--apd-foreground);
+  font-weight: 600;
+  white-space: nowrap;
   flex: none;
 }
 
-/* Quota bars with pace marker */
-.apd-quota-row {
-  margin-bottom: 8px;
+.composition-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+  flex: none;
 }
 
-.apd-quota-row-head {
+.context-cache-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
-  margin-bottom: 4px;
+  gap: 8px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--apd-separator);
+  font-size: 11.5px;
+  color: var(--apd-muted);
 }
 
-.apd-track {
+.context-cache-row strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--apd-foreground);
+}
+
+.context-trend-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--apd-separator);
+}
+
+.context-trend-svg {
+  display: block;
+  width: 100%;
+  height: 36px;
+  margin-top: 6px;
+  fill: none;
+  stroke: none;
+}
+
+.trend-line {
+  fill: none;
+  stroke: var(--apd-accent);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.trend-marker {
+  stroke: var(--apd-warning);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+/* 3. Cache / Session Token Hover Card */
+.heading.cache-hero {
+  display: block;
+  padding-bottom: 10px;
+  margin-bottom: 0;
+}
+
+.cache-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cache-hero-value {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  line-height: 1.1;
+}
+
+.cache-hero-total {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cache-hero-num {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--apd-foreground);
+}
+
+.cache-hero-unit {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--apd-muted);
+}
+
+.rate-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--apd-accent);
+  background: color-mix(in srgb, var(--apd-accent) 14%, transparent);
+}
+
+.rate-pill-label {
+  font-weight: 500;
+}
+
+.cache-meter {
+  display: flex;
+  gap: 2px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--apd-track);
+  overflow: hidden;
+  margin-top: 9px;
+}
+
+.cache-meter i {
+  display: block;
+  height: 100%;
+  width: 0;
+  min-width: 0;
+}
+
+.cache-seg-read {
+  background: var(--apd-accent);
+}
+
+.cache-seg-miss {
+  background: color-mix(in srgb, var(--apd-emphasis) 42%, var(--apd-track));
+}
+
+.cache-seg-out {
+  background: var(--apd-muted);
+  opacity: 0.55;
+}
+
+/* 4. Quota Hover Card (Gemini only) */
+.heading.quota-hero {
+  margin-bottom: 0;
+}
+
+.quota-spotlight-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.spot-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--apd-quota-accent, var(--apd-accent));
+  flex: none;
+}
+
+.spot-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--apd-foreground);
+  white-space: nowrap;
+}
+
+.quota-details {
+  margin-top: 8px;
+}
+
+.quota-section + .quota-section {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--apd-separator);
+}
+
+.quota-row-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.quota-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--apd-label);
+  margin-right: auto;
+  min-width: 0;
+}
+
+.quota-reset-inline {
+  font-size: 11.5px;
+  color: var(--apd-emphasis);
+  white-space: nowrap;
+}
+
+.quota-row-top strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--apd-foreground);
+  flex: none;
+}
+
+.quota-track {
   position: relative;
   height: 5px;
+  margin: 6px 0 0;
   border-radius: 999px;
   background: var(--apd-track);
   overflow: hidden;
 }
 
-.apd-track-fill {
+.quota-track .track-actual {
   height: 100%;
+  display: block;
   border-radius: 999px;
   background: var(--apd-quota-accent, var(--apd-accent));
   transition: width 220ms ease;
 }
 
-.apd-track-pace {
+.quota-track .track-pace {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -894,50 +1546,50 @@ svg.cat-badge .speed-bolt-icon {
   margin-left: -0.75px;
   background: var(--apd-emphasis);
   opacity: 0.9;
+  pointer-events: none;
 }
 
-/* Card action footer */
-.apd-card-actions {
+.quota-sub-row {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--apd-muted);
+}
+
+.quota-reset-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 6px;
+  margin-top: 9px;
   padding-top: 8px;
-  margin-top: 6px;
   border-top: 1px solid var(--apd-separator);
 }
 
-.apd-btn {
-  display: inline-flex;
+/* Live Sessions Card */
+.apd-live-row {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 6px;
-  border: 1px solid var(--apd-border);
-  background: var(--apd-control);
-  color: var(--apd-control-text);
-  font-size: 11px;
-  font-weight: 500;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 11.5px;
 }
 
-.apd-btn:hover {
-  background: var(--apd-hover);
-  color: var(--apd-foreground);
-  border-color: var(--apd-accent);
-}
-
-.apd-btn-accent {
-  border-color: color-mix(in srgb, var(--apd-accent) 45%, var(--apd-border));
-  color: var(--apd-accent);
+.apd-live-row + .apd-live-row {
+  border-top: 1px solid var(--apd-separator);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .bar,
   .chip,
   .quota-ring .ring-arc,
-  .apd-track-fill,
+  .quota-track .track-actual,
+  .composition-pie-slice,
   .live-dot {
     transition: none;
     animation: none;

@@ -175,9 +175,15 @@ export class LedgerReader {
         const m = parsed.metrics && typeof parsed.metrics === 'object' ? parsed.metrics : parsed;
         const tokens = m.tokens || {};
         const counts = m.counts || {};
-        const inputTokens = safeNonNegInt(tokens.inputTokens ?? (safeNonNegInt(counts.input) + safeNonNegInt(counts.cacheRead) + safeNonNegInt(counts.cacheWrite)));
+        const uncachedTokens = safeNonNegInt(tokens.uncachedTokens ?? counts.input);
         const cachedTokens = safeNonNegInt(tokens.cachedTokens ?? counts.cacheRead);
+        const cacheWriteTokens = safeNonNegInt(tokens.cacheWriteTokens ?? counts.cacheWrite);
+        const inputTokens = safeNonNegInt(tokens.inputTokens ?? (uncachedTokens + cachedTokens + cacheWriteTokens));
         const outputTokens = safeNonNegInt(tokens.outputTokens ?? counts.output);
+        const totalTokens = safeNonNegInt(tokens.totalTokens ?? (inputTokens + outputTokens));
+        const recentTps = Array.isArray(m.recentTps)
+          ? m.recentTps.filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0).slice(-24)
+          : [];
         sessions.push({
           id: id.toLowerCase(),
           account: bucket,
@@ -188,13 +194,25 @@ export class LedgerReader {
           requests: safeNonNegInt(m.requests),
           rounds: safeNonNegInt(m.rounds),
           steps: safeNonNegInt(m.steps),
-          tps: safeNullableNum(m.tps ?? m.latestTps),
-          ttftSeconds: safeNullableNum(m.ttftSeconds ?? m.latestTtftSeconds),
+          tps: safeNullableNum(m.latestTps ?? m.tps),
+          sessionTps: safeNullableNum(m.tps),
+          e2eTps: safeNullableNum(m.e2eTps),
+          peakTps: safeNullableNum(m.peakTps),
+          recentTps,
+          ttftSeconds: safeNullableNum(m.ttftMedianSeconds ?? m.ttftSeconds),
+          latestTtftSeconds: safeNullableNum(m.latestTtftSeconds ?? m.ttftSeconds),
           inputTokens,
+          uncachedTokens,
           cachedTokens,
+          cacheWriteTokens,
           outputTokens,
+          totalTokens,
           hitRate: inputTokens > 0 ? cachedTokens / inputTokens : safeNullableNum(m.cache?.hitRate),
           context: m.context || null,
+          contextComposition: m.contextComposition || null,
+          contextTrend: Array.isArray(m.contextTrend) ? m.contextTrend.slice(-60) : null,
+          compactions: safeNonNegInt(m.transcriptStats?.compactionMarkers),
+          bloatCount: Array.isArray(m.transcriptStats?.bloatWarnings) ? m.transcriptStats.bloatWarnings.length : 0,
           toolSummary: m.toolSummary || null,
           stepBreakdown: m.stepBreakdown || null,
           lastActiveAt: typeof m.lastActiveAt === 'string' ? m.lastActiveAt : (typeof parsed.savedAt === 'string' ? parsed.savedAt : null),

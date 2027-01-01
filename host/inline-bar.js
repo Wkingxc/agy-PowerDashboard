@@ -43,14 +43,17 @@
   });
 
   const CONTEXT_CATEGORIES = [
-    { key: 'chat', label: 'Chat', colorVar: '--apd-seg-chat' },
+    { key: 'chat', label: 'Chat messages', colorVar: '--apd-seg-chat' },
     { key: 'tool', label: 'Tools', colorVar: '--apd-seg-tool' },
-    { key: 'system', label: 'System', colorVar: '--apd-seg-system' },
-    { key: 'rules', label: 'Rules', colorVar: '--apd-seg-rules' },
     { key: 'skills', label: 'Skills', colorVar: '--apd-seg-skills' },
+    { key: 'system', label: 'System prompt', colorVar: '--apd-seg-system' },
     { key: 'subagents', label: 'Subagents', colorVar: '--apd-seg-subagents' },
     { key: 'plugins', label: 'Plugins', colorVar: '--apd-seg-plugins' },
-    { key: 'mcp', label: 'MCP', colorVar: '--apd-seg-mcp' },
+    { key: 'rules', label: 'Rules', colorVar: '--apd-seg-rules' },
+    { key: 'mcp', label: 'MCP tools', colorVar: '--apd-seg-mcp' },
+    { key: 'thinking', label: 'Thinking', colorVar: '--apd-seg-thinking' },
+    { key: 'reply', label: 'Replies', colorVar: '--apd-seg-reply' },
+    { key: 'other', label: 'Other', colorVar: '--apd-seg-other' },
   ];
 
   // --- Verbatim agy-context-dashboard Theme Engine (compat/theme.cjs) ---
@@ -515,12 +518,20 @@
   let rowMutationObserver = null;
   let layoutRaf = null;
 
-  // Card hover / pin state
+  // Card hover / pin state + interactive card toggles (persisted in localStorage)
+  const localGet = (k) => { try { return window.localStorage?.getItem(k); } catch { return null; } };
+  const localSet = (k, v) => { try { window.localStorage?.setItem(k, v); } catch {} };
+  let compositionView = ['pie', 'bar', 'list'].includes(localGet('apd-comp-view')) ? localGet('apd-comp-view') : 'pie';
+  let compositionValueMode = ['pct', 'tokens', 'both'].includes(localGet('apd-comp-val')) ? localGet('apd-comp-val') : 'both';
+  let quotaBarMode = localGet('apd-quota-bar-mode') === 'used' ? 'used' : 'remaining';
+  let quotaResetMode = ['countdown', 'exact', 'exact-tz'].includes(localGet('apd-quota-reset-mode')) ? localGet('apd-quota-reset-mode') : 'countdown';
+  let quotaResetTz = localGet('apd-quota-reset-tz') === 'china' ? 'china' : 'auto';
   let activeCard = null;
   let pinnedCard = null;
   let hoverOpenTimer = 0;
   let hoverCloseTimer = 0;
   let cardEl = null;
+  let cardAnchorBtn = null;
   let speedHistory = [];
 
   function getEngine() {
@@ -1067,187 +1078,749 @@
     }
   }
 
-  function buildSparklineSvg(samples) {
-    const W = 280;
-    const H = 42;
-    const pts = samples.length >= 2 ? samples : [0, ...samples];
-    const max = Math.max(1, ...pts);
-    const coords = pts.map((v, i) => {
-      const x = (i / Math.max(1, pts.length - 1)) * W;
-      const y = H - 4 - (v / max) * (H - 10);
-      return [Number(x.toFixed(1)), Number(y.toFixed(1))];
-    });
-    const lineD = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x} ${y}`).join(' ');
-    const areaD = `${lineD} L${W} ${H} L0 ${H} Z`;
-    return svgEl('svg', { class: 'apd-sparkline', viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' }, [
-      svgEl('path', { class: 'apd-sparkline-area', d: areaD }),
-      svgEl('path', { class: 'apd-sparkline-line', d: lineD }),
+  function formatRate(n) {
+    if (typeof n !== 'number' || !Number.isFinite(n)) return '—';
+    return n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  }
+
+  function formatCount(n) {
+    if (typeof n !== 'number' || !Number.isFinite(n)) return '—';
+    return Math.round(n).toLocaleString('en-US');
+  }
+
+  function formatCompactDetail(n) {
+    if (typeof n !== 'number' || !Number.isFinite(n)) return '—';
+    const abs = Math.abs(n);
+    for (const [base, suffix, nextBase, nextSuffix] of [
+      [1e12, 'T', 0, ''],
+      [1e9, 'B', 1e12, 'T'],
+      [1e6, 'M', 1e9, 'B'],
+      [1e3, 'K', 1e6, 'M'],
+    ]) {
+      if (abs >= base) {
+        const scaled = abs / base;
+        const rounded = Number(scaled.toFixed(scaled < 10 ? 2 : 1));
+        return nextBase && rounded * base >= nextBase ? `1${nextSuffix}` : `${rounded}${suffix}`;
+      }
+    }
+    return String(Math.round(n));
+  }
+
+  function formatTtft(sec) {
+    if (typeof sec !== 'number' || !Number.isFinite(sec) || sec <= 0) return null;
+    if (sec >= 60) {
+      const m = Math.floor(sec / 60);
+      const s = Math.round(sec % 60);
+      return s > 0 ? `${m}m ${s}s` : `${m}m`;
+    }
+    return sec >= 10 ? `${sec.toFixed(1)}s` : `${sec.toFixed(2)}s`;
+  }
+
+  function formatPctOne(ratio) {
+    if (typeof ratio !== 'number' || !Number.isFinite(ratio)) return '—';
+    const val = ratio <= 1 ? ratio * 100 : ratio;
+    return `${Math.max(0, Math.min(100, val)).toFixed(1)}%`;
+  }
+
+  function formatResetCountdown(isoOrMs) {
+    if (!isoOrMs) return '—';
+    const target = typeof isoOrMs === 'number' ? isoOrMs : Date.parse(isoOrMs);
+    if (!Number.isFinite(target)) return '—';
+    const diff = target - Date.now();
+    if (diff <= 0) return 'waiting';
+    const totalMins = Math.max(1, Math.floor(diff / 60000));
+    const days = Math.floor(totalMins / 1440);
+    const hrs = Math.floor((totalMins % 1440) / 60);
+    const mins = totalMins % 60;
+    if (days > 0) return `${days}d ${hrs}h ${mins}m`;
+    if (hrs > 0) return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+    return `${mins}m`;
+  }
+
+  function formatResetExact(isoOrMs, { useChina = false, withZone = false } = {}) {
+    if (!isoOrMs) return '';
+    const target = typeof isoOrMs === 'number' ? isoOrMs : Date.parse(isoOrMs);
+    if (!Number.isFinite(target)) return '';
+    try {
+      const opts = { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false };
+      if (useChina) opts.timeZone = 'Asia/Shanghai';
+      const formatted = new Intl.DateTimeFormat('en-GB', opts).format(new Date(target));
+      if (withZone) return `${formatted} ${useChina ? 'UTC+8' : (Intl.DateTimeFormat().resolvedOptions().timeZone || '')}`.trim();
+      return formatted;
+    } catch {
+      const d = new Date(target);
+      const pad = (v) => String(v).padStart(2, '0');
+      return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+  }
+
+  function buildSpeedTrailSvg(samples, styleMode) {
+    const W = 120;
+    const H = 46;
+    const list = (Array.isArray(samples) ? samples : []).filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    const children = [svgEl('line', { class: 'speed-min-base', x1: 0, x2: W, y1: H - 0.5, y2: H - 0.5 })];
+    if (list.length > 0) {
+      const slots = Math.max(list.length, 12);
+      const last = list.length - 1;
+      const right = styleMode === 'bolt' ? 9 : 4;
+      const top = styleMode === 'bolt' ? 8 : 6;
+      const bottom = 2;
+      const endX = W - right;
+      const span = H - top - bottom;
+      const hi = Math.max(...list);
+      const lo = Math.min(...list);
+      const flat = hi === lo;
+      const max = hi * 1.08;
+      const min = lo * 0.7;
+      const r = (v) => Math.round(v * 10) / 10;
+      const xOf = (i) => r(endX - ((last - i) * endX) / (slots - 1));
+      const yOf = (v) => r(flat ? top + span * 0.45 : top + span * (1 - (v - min) / ((max - min) || 1)));
+      const points = list.map((v, i) => [xOf(i), yOf(v)]);
+      if (points.length === 1) points.unshift([r(Math.max(0, endX - endX / (slots - 1))), points[0][1]]);
+      const lineD = 'M' + points.map((p) => p.join(' ')).join('L');
+      const areaD = `${lineD}V${H}H${points[0][0]}Z`;
+      const endPt = points[points.length - 1];
+      if (styleMode === 'bolt') {
+        children.push(
+          svgEl('path', { class: 'speed-bolt-area', d: areaD }),
+          svgEl('path', { class: 'speed-bolt-line', d: lineD }),
+          svgEl('g', { transform: `translate(${endPt[0]} ${endPt[1]})` }, [
+            svgEl('path', { class: 'speed-bolt-tip', d: 'M1.4 -5.2 -3.1 0.3h2.8L-1.4 5.2 3.1 -0.3H0.3Z' }),
+          ]),
+        );
+      } else {
+        children.push(
+          svgEl('path', { class: 'speed-min-area', d: areaD }),
+          svgEl('path', { class: 'speed-min-line', d: lineD }),
+          svgEl('circle', { class: 'speed-min-dot', cx: endPt[0], cy: endPt[1], r: 2.6 }),
+        );
+      }
+    }
+    return svgEl('svg', { class: 'dashboard-speed-trail', viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' }, children);
+  }
+
+  function buildContextIconSvg() {
+    return svgEl('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, [
+      svgEl('circle', { cx: 8, cy: 8, r: 5.6 }),
+      svgEl('path', { d: 'M8 2.4V8l4.8 2.8' }),
     ]);
   }
 
-  function addKv(grid, label, value) {
-    const cell = el('div', 'apd-kv');
-    cell.appendChild(el('span', 'apd-kv-label', label));
-    cell.appendChild(el('span', 'apd-kv-val', value));
-    grid.appendChild(cell);
+  function buildFiveIconSvg() {
+    return svgEl('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, [
+      svgEl('circle', { cx: 8, cy: 8, r: 5.6 }),
+      svgEl('path', { d: 'M8 4.7v3.6l2.3 1.4' }),
+    ]);
+  }
+
+  function buildWeekIconSvg() {
+    return svgEl('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, [
+      svgEl('rect', { x: 2.5, y: 3.5, width: 11, height: 10, rx: 2 }),
+      svgEl('path', { d: 'M5 2v3m6-3v3M3 7h10' }),
+    ]);
+  }
+
+  function buildPieSlices(items, { cx = 70, cy = 70, outerRadius = 60, innerRadius = 42, gapDeg = 2.2, minAngle = 5 } = {}) {
+    const nonEmpty = items.filter((s) => s.fraction > 0 && s.tokens > 0).sort((a, b) => b.fraction - a.fraction);
+    if (!nonEmpty.length) return [];
+    const usedSum = nonEmpty.reduce((acc, s) => acc + s.fraction, 0);
+    if (!(usedSum > 0)) return [];
+    const usedBudgetDeg = Math.min(1, usedSum) * 360;
+    const angles = nonEmpty.map((s) => (s.fraction / usedSum) * usedBudgetDeg);
+    const floor = Math.max(0, Math.min(minAngle, 360 / nonEmpty.length));
+    for (let i = 0; i < angles.length; i++) {
+      if (angles[i] > 0 && angles[i] < floor) angles[i] = floor;
+    }
+    const drawnTotal = angles.reduce((acc, a) => acc + a, 0);
+    if (drawnTotal > 360) {
+      const scale = 360 / drawnTotal;
+      for (let i = 0; i < angles.length; i++) angles[i] *= scale;
+    }
+    const polar = (r, deg) => {
+      const rad = (deg * Math.PI) / 180;
+      return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+    };
+    let cursor = -90;
+    const useGap = nonEmpty.length > 1 || drawnTotal >= 358;
+    return nonEmpty.map((item, i) => {
+      const span = angles[i];
+      const startAngle = cursor;
+      const endAngle = cursor + span;
+      cursor = endAngle;
+      let path = '';
+      if (nonEmpty.length === 1 && span >= 359.5) {
+        path = `M ${cx} ${(cy - outerRadius).toFixed(2)} A ${outerRadius} ${outerRadius} 0 1 1 ${cx} ${(cy + outerRadius).toFixed(2)} A ${outerRadius} ${outerRadius} 0 1 1 ${cx} ${(cy - outerRadius).toFixed(2)} Z M ${cx} ${(cy - innerRadius).toFixed(2)} A ${innerRadius} ${innerRadius} 0 1 0 ${cx} ${(cy + innerRadius).toFixed(2)} A ${innerRadius} ${innerRadius} 0 1 0 ${cx} ${(cy - innerRadius).toFixed(2)} Z`;
+      } else if (span > 0.4) {
+        const halfGap = useGap ? Math.min(gapDeg / 2, span * 0.25) : 0;
+        const a0 = startAngle + halfGap;
+        const a1 = endAngle - halfGap;
+        const arcSpan = a1 - a0;
+        if (arcSpan > 0.2) {
+          const largeArc = arcSpan > 180 ? 1 : 0;
+          const [ox1, oy1] = polar(outerRadius, a0);
+          const [ox2, oy2] = polar(outerRadius, a1);
+          const [ix2, iy2] = polar(innerRadius, a1);
+          const [ix1, iy1] = polar(innerRadius, a0);
+          path = `M ${ox1.toFixed(2)} ${oy1.toFixed(2)} A ${outerRadius} ${outerRadius} 0 ${largeArc} 1 ${ox2.toFixed(2)} ${oy2.toFixed(2)} L ${ix2.toFixed(2)} ${iy2.toFixed(2)} A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${ix1.toFixed(2)} ${iy1.toFixed(2)} Z`;
+        }
+      }
+      return { ...item, path };
+    });
+  }
+
+  function buildContextTrendSvg(points) {
+    const W = 280;
+    const H = 36;
+    const vals = points.map((p) => (typeof p === 'number' ? p : Number(p?.tokens) || 0));
+    const max = Math.max(1, ...vals);
+    const min = Math.min(...vals);
+    const span = Math.max(1, max - min * 0.5);
+    const xOf = (i) => Number(((i / Math.max(1, points.length - 1)) * (W - 4) + 2).toFixed(1));
+    const yOf = (v) => Number((H - 3 - ((v - min * 0.5) / span) * (H - 8)).toFixed(1));
+    const d = vals.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i)} ${yOf(v)}`).join(' ');
+    const children = [];
+    for (let i = 0; i < points.length; i++) {
+      if (points[i] && typeof points[i] === 'object' && points[i].compaction) {
+        const x = xOf(i);
+        children.push(svgEl('line', { class: 'trend-marker', x1: x, x2: x, y1: 1, y2: H - 1 }));
+      }
+    }
+    children.push(svgEl('path', { class: 'trend-line', d }));
+    return svgEl('svg', { class: 'context-trend-svg', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' }, children);
+  }
+
+  function patchPreferenceFromCard(patch) {
+    updatePreferences(patch);
+    if (typeof window.__APD_SEND__ === 'function') {
+      window.__APD_SEND__('patchPreferences', patch);
+    }
+    const base = resolveSidecarUrl();
+    if (base && typeof fetch === 'function') {
+      fetch(`${base}/api/preferences`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      }).catch(() => {});
+    }
+  }
+
+  function rerenderActiveCard() {
+    if (activeCard && cardEl && !cardEl.hidden) {
+      cardEl.replaceChildren(buildCardContent(activeCard));
+      if (cardAnchorBtn) positionCard(cardAnchorBtn);
+    }
   }
 
   function buildCardContent(name) {
     const m = metrics || {};
     const frag = document.createDocumentFragment();
-    const head = el('div', 'apd-card-head');
-    const title = el('span', 'apd-card-title');
-    const sub = el('span', 'apd-card-sub');
-    head.appendChild(title);
-    head.appendChild(sub);
-    frag.appendChild(head);
-
-    const actions = el('div', 'apd-card-actions');
 
     if (name === 'speed') {
-      title.textContent = 'Output Speed';
-      sub.textContent = m.model || '';
-      const grid = el('div', 'apd-kv-grid');
-      const peak = speedHistory.length ? Math.max(...speedHistory) : m.speed?.tokensPerSec;
-      addKv(grid, 'Speed', typeof m.speed?.tokensPerSec === 'number' ? `${m.speed.tokensPerSec.toFixed(1)} tok/s` : '—');
-      addKv(grid, 'Peak', typeof peak === 'number' ? `${peak.toFixed(1)} tok/s` : '—');
-      addKv(grid, 'TTFT', typeof m.speed?.ttftSeconds === 'number' ? `${m.speed.ttftSeconds.toFixed(2)}s` : formatDuration(m.speed?.ttftMs));
-      addKv(grid, 'Session', typeof m.speed?.sessionTokensPerSec === 'number' ? `${m.speed.sessionTokensPerSec.toFixed(1)} tok/s` : '—');
-      addKv(grid, 'Output', formatCompact(m.speed?.outputTokens));
-      frag.appendChild(grid);
-      if (speedHistory.length > 0) frag.appendChild(buildSparklineSvg(speedHistory));
+      // 1. Speed hover card — clean upper half matching original agy-context-dashboard
+      const styleMode = prefs.speedStyle === 'bolt' ? 'bolt' : 'minimal';
+      const hero = el('div', 'heading speed-hero');
 
-      const cfgBtn = el('button', 'apd-btn', 'Bar Settings');
-      cfgBtn.type = 'button';
-      cfgBtn.addEventListener('click', () => openPanel({ tab: 'settings', settingsGroup: 'bar' }));
-      actions.appendChild(cfgBtn);
-    } else if (name === 'context') {
-      title.textContent = 'Context Window';
-      sub.textContent = m.context?.maxTokens
-        ? `${formatCompact(m.context.usedTokens)} / ${formatCompact(m.context.maxTokens)}`
-        : '';
-      const grid = el('div', 'apd-kv-grid');
+      const labelWrap = el('div', 'speed-hero-label');
+      labelWrap.appendChild(buildSpeedIcon());
+      labelWrap.appendChild(el('span', '', 'Latest decode'));
+      hero.appendChild(labelWrap);
+
+      const toggle = el('div', 'style-toggle speed-hero-toggle');
+      toggle.setAttribute('role', 'group');
+      for (const choice of ['minimal', 'bolt']) {
+        const b = el('button', 'style-toggle-button');
+        b.type = 'button';
+        b.setAttribute('data-speed-style-choice', choice);
+        b.setAttribute('aria-pressed', String(styleMode === choice));
+        b.appendChild(svgEl('svg', { viewBox: '0 0 16 10', 'aria-hidden': 'true' }, [
+          choice === 'bolt'
+            ? svgEl('path', { class: 'speed-bolt-icon', d: 'M9.5 0.3 4.2 5.4h3.5L6.5 9.7 11.8 4.6H8.3Z' })
+            : svgEl('path', { class: 'speed-pulse-icon', d: 'M1 5h3l2-4 3 8 2-4h4' }),
+        ]));
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          patchPreferenceFromCard({ speedStyle: choice });
+          rerenderActiveCard();
+        });
+        toggle.appendChild(b);
+      }
+      hero.appendChild(toggle);
+
+      const rateWrap = el('div', 'speed-hero-rate');
+      const latestVal = typeof m.speed?.tokensPerSec === 'number' ? m.speed.tokensPerSec : null;
+      rateWrap.appendChild(el('strong', 'speed-hero-val', formatRate(latestVal)));
+      rateWrap.appendChild(el('span', 'speed-hero-unit', 'tok/s'));
+      hero.appendChild(rateWrap);
+
+      const serverRecent = Array.isArray(m.speed?.recentTps) && m.speed.recentTps.length ? m.speed.recentTps : [];
+      const samples = serverRecent.length ? serverRecent : speedHistory;
+      hero.appendChild(buildSpeedTrailSvg(samples, styleMode));
+      frag.appendChild(hero);
+
+      const dl = el('dl', 'stats-grid speed-stats');
+      const addStat = (label, primary, suffix = '', mutedExtra = '') => {
+        const cell = el('div');
+        cell.appendChild(el('dt', '', label));
+        const dd = el('dd');
+        dd.appendChild(el('strong', '', primary));
+        if (suffix) dd.appendChild(el('span', 'speed-unit-sub', suffix));
+        if (mutedExtra) dd.appendChild(el('span', 'ttft-latest', mutedExtra));
+        cell.appendChild(dd);
+        dl.appendChild(cell);
+      };
+      const sessTps = typeof m.speed?.sessionTokensPerSec === 'number' ? m.speed.sessionTokensPerSec : latestVal;
+      const e2eTps = typeof m.speed?.e2eTokensPerSec === 'number' ? m.speed.e2eTokensPerSec : null;
+      const p50Ttft = formatTtft(m.speed?.ttftSeconds);
+      const lastTtft = formatTtft(m.speed?.latestTtftSeconds);
+      const peakCandidate = typeof m.speed?.peakTokensPerSec === 'number'
+        ? m.speed.peakTokensPerSec
+        : (samples.length ? Math.max(...samples) : latestVal);
+
+      addStat('Session decode', formatRate(sessTps), sessTps !== null ? ' tok/s' : '');
+      addStat('E2E speed', formatRate(e2eTps), e2eTps !== null ? ' tok/s' : '');
+      addStat('TTFT (P50 / Last)', p50Ttft || '—', '', lastTtft && lastTtft !== p50Ttft ? ` / ${lastTtft}` : '');
+      addStat('Peak decode', formatRate(peakCandidate), peakCandidate !== null ? ' tok/s' : '');
+      frag.appendChild(dl);
+      return frag;
+    }
+
+    if (name === 'context') {
+      // 2. Context Window hover card — matching original agy-context-dashboard (no footer clutter)
+      const head = el('div', 'heading context-hero');
+      const hLabel = el('span', 'hero-label');
+      hLabel.appendChild(buildContextIconSvg());
+      hLabel.appendChild(el('span', '', 'Context window'));
+      head.appendChild(hLabel);
+      head.appendChild(el('span', 'tag', m.model || '—'));
+      frag.appendChild(head);
+
       const resolvedPct = resolveContextPercent(m.context);
-      addKv(grid, 'Used', resolvedPct !== null ? `${Math.round(resolvedPct)}%` : '—');
-      addKv(grid, 'Rounds', typeof m.context?.rounds === 'number' ? String(m.context.rounds) : '—');
-      frag.appendChild(grid);
+      const hasCap = resolvedPct !== null;
+      const used = Number(m.context?.usedTokens) || 0;
+      const max = Number(m.context?.maxTokens) || 0;
+      const rem = max > 0 ? Math.max(0, max - used) : null;
 
-      const segs = Array.isArray(m.context?.segments) ? m.context.segments : [];
-      const segMap = new Map(segs.map((s) => [String(s.key || '').replace(/^seg-/, ''), s.tokens || 0]));
-      const totalSeg = Array.from(segMap.values()).reduce((a, b) => a + b, 0);
-      const segBar = el('div', 'apd-seg-bar');
-      const legend = el('div', 'apd-seg-legend');
-      for (const cat of CONTEXT_CATEGORIES) {
-        const val = segMap.get(cat.key) || 0;
-        if (totalSeg > 0 && val > 0) {
-          const slice = el('div', 'apd-seg-slice');
-          slice.style.width = `${(val / totalSeg) * 100}%`;
-          slice.style.background = `var(${cat.colorVar})`;
-          segBar.appendChild(slice);
+      const heroRow = el('div', 'context-hero-row');
+      heroRow.appendChild(el('strong', 'context-summary-val', hasCap ? `${Math.round(resolvedPct)}% used` : '—'));
+      const meta = el('span', 'context-hero-meta');
+      meta.textContent = max > 0
+        ? `${formatCompact(used)} / ${formatCompact(max)} toks${rem !== null ? ` · ${formatCompact(rem)} left` : ''}`
+        : '—';
+      heroRow.appendChild(meta);
+      frag.appendChild(heroRow);
+
+      // Submeta pills: turns · steps, Compact button, compactions, bloat
+      const rounds = Number(m.context?.rounds) || 0;
+      const steps = Number(m.context?.steps) || 0;
+      const compactions = Number(m.context?.compactions) || 0;
+      const bloatCount = Number(m.context?.bloatCount) || 0;
+      if (rounds > 0 || compactions > 0 || bloatCount > 0) {
+        const pills = el('div', 'context-submeta-row');
+        if (rounds > 0) {
+          const turnText = steps > 0 ? `${rounds} turns · ${steps} steps` : `${rounds} turns`;
+          pills.appendChild(el('span', 'context-pill context-pill-rounds', turnText));
+          const compactBtn = el('button', 'context-pill context-compact-btn');
+          compactBtn.type = 'button';
+          compactBtn.textContent = '× Compact';
+          compactBtn.title = 'Copy /compact command to compress context';
+          compactBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            try { navigator.clipboard?.writeText('/compact'); } catch {}
+            compactBtn.textContent = 'Copied /compact';
+            setTimeout(() => { if (compactBtn.isConnected) compactBtn.textContent = '× Compact'; }, 1400);
+          });
+          pills.appendChild(compactBtn);
         }
-        const item = el('div', 'apd-seg-item');
-        const nameSpan = el('span', 'apd-seg-name');
-        const dot = el('span', 'apd-seg-dot');
-        dot.style.background = `var(${cat.colorVar})`;
-        nameSpan.appendChild(dot);
-        nameSpan.appendChild(document.createTextNode(cat.label));
-        item.appendChild(nameSpan);
-        item.appendChild(el('span', '', val > 0 ? formatCompact(val) : '0'));
-        legend.appendChild(item);
+        if (compactions > 0) {
+          pills.appendChild(el('span', 'context-pill', `${compactions}× compacted`));
+        }
+        if (bloatCount > 0) {
+          pills.appendChild(el('span', 'context-pill context-bloat-pill', `⚠ ${bloatCount} bloat`));
+        }
+        frag.appendChild(pills);
       }
-      frag.appendChild(segBar);
-      frag.appendChild(legend);
 
-      if (prefs.dubiasContextShortcut) {
-        const dubiasBtn = el('button', 'apd-btn apd-btn-accent', 'Dubias Model Check');
-        dubiasBtn.type = 'button';
-        dubiasBtn.addEventListener('click', () => openPanel({ tab: 'settings', settingsGroup: 'model' }));
-        actions.appendChild(dubiasBtn);
-      }
-      const auditBtn = el('button', 'apd-btn', 'Session Audit');
-      auditBtn.type = 'button';
-      auditBtn.addEventListener('click', () => openPanel({ tab: 'session' }));
-      actions.appendChild(auditBtn);
-    } else if (name === 'cache') {
-      title.textContent = 'Cache & Tokens';
-      sub.textContent = typeof m.cache?.hitRate === 'number' ? `Hit ${formatPercent(m.cache.hitRate)}` : '';
-      const grid = el('div', 'apd-kv-grid');
-      addKv(grid, 'Total', formatCompact(m.cache?.totalTokens));
-      addKv(grid, 'Cache Read', formatCompact(m.cache?.readTokens));
-      addKv(grid, 'Cache Write', formatCompact(m.cache?.writeTokens));
-      addKv(grid, 'Output', formatCompact(m.speed?.outputTokens));
-      if (prefs.estimatedCost && typeof m.cache?.estimatedCostUsd === 'number') {
-        addKv(grid, 'Est. Cost', `$${m.cache.estimatedCostUsd.toFixed(4)}`);
-      }
-      frag.appendChild(grid);
+      // Linear context track
+      const track = el('div', 'track');
+      const fill = el('i');
+      fill.style.width = `${hasCap ? Math.min(100, resolvedPct) : 0}%`;
+      if (hasCap && resolvedPct >= 90) fill.style.background = 'var(--apd-danger)';
+      else if (hasCap && resolvedPct >= 75) fill.style.background = 'var(--apd-warning)';
+      track.appendChild(fill);
+      frag.appendChild(track);
 
-      const ovBtn = el('button', 'apd-btn', 'Usage Overview');
-      ovBtn.type = 'button';
-      ovBtn.addEventListener('click', () => openPanel({ tab: 'overview' }));
-      actions.appendChild(ovBtn);
-    } else if (name === 'quota') {
-      title.textContent = 'Quota';
-      sub.textContent = m.quota?.resetAt ? `Reset ${formatCountdown(m.quota.resetAt)}` : '';
-      const renderQuotaBar = (label, percent, pacePct) => {
-        const row = el('div', 'apd-quota-row');
-        const rHead = el('div', 'apd-quota-row-head');
-        rHead.appendChild(el('span', '', label));
-        rHead.appendChild(el('strong', '', typeof percent === 'number' ? `${Math.round(percent)}%` : '—'));
-        row.appendChild(rHead);
-        const track = el('div', 'apd-track');
-        const fill = el('div', 'apd-track-fill');
-        fill.style.width = `${Math.max(0, Math.min(100, percent ?? 0))}%`;
+      // Context composition (Pie / Bar / List + Percent / Tokens / Both)
+      const rawSegs = Array.isArray(m.context?.segments) ? m.context.segments : [];
+      const segMap = new Map();
+      for (const s of rawSegs) {
+        const k = String(s.key || s.id || '').replace(/^seg-/, '');
+        if (!k) continue;
+        segMap.set(k, (segMap.get(k) || 0) + (Number(s.tokens) || 0));
+      }
+      const denom = Math.max(1, max || used || 1);
+      const compItems = CONTEXT_CATEGORIES
+        .map((cat) => {
+          const toks = segMap.get(cat.key) || 0;
+          return {
+            ...cat,
+            tokens: toks,
+            fraction: toks / denom,
+            pct: (toks / denom) * 100,
+          };
+        })
+        .filter((it) => it.tokens > 0)
+        .sort((a, b) => b.tokens - a.tokens);
+
+      if (compItems.length > 0) {
+        const compSec = el('section', 'context-composition');
+        const cHead = el('div', 'composition-head');
+        cHead.appendChild(el('span', '', 'Context composition'));
+
+        const viewToggle = el('div', 'composition-toggle');
+        for (const [id, lbl] of [['pie', 'Pie'], ['bar', 'Bar'], ['list', 'List']]) {
+          const b = el('button', 'composition-toggle-btn', lbl);
+          b.type = 'button';
+          b.setAttribute('aria-pressed', String(compositionView === id));
+          b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            compositionView = id;
+            localSet('apd-comp-view', id);
+            rerenderActiveCard();
+          });
+          viewToggle.appendChild(b);
+        }
+        cHead.appendChild(viewToggle);
+        compSec.appendChild(cHead);
+
+        const subRow = el('div', 'composition-sub-row');
+        subRow.appendChild(el('span', 'composition-source', 'per-step usage buckets'));
+        const valToggle = el('div', 'composition-toggle');
+        for (const [id, lbl] of [['pct', 'Percent'], ['tokens', 'Tokens'], ['both', 'Both']]) {
+          const b = el('button', 'composition-toggle-btn', lbl);
+          b.type = 'button';
+          b.setAttribute('aria-pressed', String(compositionValueMode === id));
+          b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            compositionValueMode = id;
+            localSet('apd-comp-val', id);
+            rerenderActiveCard();
+          });
+          valToggle.appendChild(b);
+        }
+        subRow.appendChild(valToggle);
+        compSec.appendChild(subRow);
+
+        const fmtCompVal = (it) => {
+          const pctStr = it.pct > 0 && it.pct < 1 ? '<1%' : `${Math.round(it.pct)}%`;
+          const tokStr = formatCompact(it.tokens);
+          if (compositionValueMode === 'pct') return pctStr;
+          if (compositionValueMode === 'tokens') return tokStr;
+          return `${tokStr} · ${pctStr}`;
+        };
+
+        if (compositionView === 'pie') {
+          const stage = el('div', 'composition-pie-stage');
+          const box = el('div', 'composition-pie-box');
+          const slices = buildPieSlices(compItems);
+          const pieSvg = svgEl('svg', { class: 'composition-pie-svg', viewBox: '0 0 140 140', 'aria-hidden': 'true' }, [
+            svgEl('circle', { class: 'composition-pie-track', cx: 70, cy: 70, r: 51, 'stroke-width': 18 }),
+            ...slices.map((s) => svgEl('path', {
+              class: 'composition-pie-slice',
+              d: s.path,
+              fill: `var(${s.colorVar})`,
+            })),
+          ]);
+          const readout = el('div', 'composition-pie-readout');
+          readout.appendChild(el('span', 'pie-readout-pct', hasCap ? `${resolvedPct.toFixed(1)}%` : '—'));
+          if (rem !== null) readout.appendChild(el('span', 'pie-readout-meta', `${formatCompact(rem)} left`));
+          box.appendChild(pieSvg);
+          box.appendChild(readout);
+          stage.appendChild(box);
+          compSec.appendChild(stage);
+        } else if (compositionView === 'bar') {
+          const meter = el('div', 'composition-meter');
+          for (const it of compItems) {
+            const barSeg = el('i');
+            barSeg.style.width = `${Math.max(1, it.pct)}%`;
+            barSeg.style.background = `var(${it.colorVar})`;
+            meter.appendChild(barSeg);
+          }
+          compSec.appendChild(meter);
+        }
+
+        if (compositionView === 'list') {
+          const list = el('div', 'composition-list');
+          for (const it of compItems) {
+            const row = el('div', 'composition-row');
+            const left = el('span', 'composition-row-label');
+            const dot = el('span', 'composition-legend-dot');
+            dot.style.background = `var(${it.colorVar})`;
+            left.appendChild(dot);
+            left.appendChild(el('span', '', it.label));
+            row.appendChild(left);
+            row.appendChild(el('span', 'composition-row-val', fmtCompVal(it)));
+            list.appendChild(row);
+          }
+          compSec.appendChild(list);
+        } else {
+          const legend = el('div', 'composition-legend');
+          for (const it of compItems.slice(0, 8)) {
+            const item = el('div', 'composition-legend-item');
+            const left = el('span', 'composition-legend-left');
+            const dot = el('span', 'composition-legend-dot');
+            dot.style.background = `var(${it.colorVar})`;
+            left.appendChild(dot);
+            left.appendChild(el('span', 'composition-legend-name', it.label));
+            item.appendChild(left);
+            item.appendChild(el('span', 'composition-legend-val', fmtCompVal(it)));
+            legend.appendChild(item);
+          }
+          compSec.appendChild(legend);
+        }
+        frag.appendChild(compSec);
+      }
+
+      if (typeof m.cache?.hitRate === 'number' && Number.isFinite(m.cache.hitRate)) {
+        const cacheRow = el('div', 'context-cache-row');
+        cacheRow.appendChild(el('span', '', 'Avg cache hit rate'));
+        cacheRow.appendChild(el('strong', '', formatPctOne(m.cache.hitRate)));
+        frag.appendChild(cacheRow);
+      }
+
+      const trendPts = Array.isArray(m.context?.trend) ? m.context.trend : [];
+      if (trendPts.length >= 2) {
+        const tSec = el('section', 'context-trend-section');
+        const tHead = el('div', 'composition-head');
+        tHead.appendChild(el('span', '', 'Context trend'));
+        const reqN = Number(m.context?.requests) || trendPts.length;
+        tHead.appendChild(el('span', 'tag', `${reqN} requests`));
+        tSec.appendChild(tHead);
+        tSec.appendChild(buildContextTrendSvg(trendPts));
+        frag.appendChild(tSec);
+      }
+
+      return frag;
+    }
+
+    if (name === 'cache') {
+      // 3. Cache / Session Token hover card — clean upper half matching original agy-context-dashboard
+      const readVal = Number(m.cache?.readTokens) || 0;
+      const uncachedVal = typeof m.cache?.uncachedTokens === 'number'
+        ? m.cache.uncachedTokens
+        : (Number(m.cache?.writeTokens) || 0);
+      const outVal = typeof m.cache?.outputTokens === 'number'
+        ? m.cache.outputTokens
+        : (Number(m.speed?.outputTokens) || 0);
+      const totalVal = typeof m.cache?.totalTokens === 'number' && m.cache.totalTokens > 0
+        ? m.cache.totalTokens
+        : (readVal + uncachedVal + outVal);
+
+      const hero = el('div', 'heading cache-hero');
+      const main = el('div', 'cache-hero-main');
+      const hLabel = el('div', 'hero-label');
+      hLabel.appendChild(buildCacheIcon());
+      hLabel.appendChild(el('span', '', 'Session Token · Cache'));
+      main.appendChild(hLabel);
+
+      const valRow = el('div', 'cache-hero-value');
+      const totalWrap = el('span', 'cache-hero-total');
+      totalWrap.appendChild(el('strong', 'cache-hero-num', totalVal > 0 ? formatCount(totalVal) : '—'));
+      totalWrap.appendChild(el('span', 'cache-hero-unit', totalVal === 1 ? 'tok' : 'toks'));
+      valRow.appendChild(totalWrap);
+
+      const hitPill = el('span', 'rate-pill');
+      hitPill.appendChild(el('span', 'rate-pill-label', 'Cache hit rate:'));
+      hitPill.appendChild(el('span', '', typeof m.cache?.hitRate === 'number' ? formatPctOne(m.cache.hitRate) : '—'));
+      valRow.appendChild(hitPill);
+      main.appendChild(valRow);
+      hero.appendChild(main);
+
+      const meter = el('div', 'cache-meter');
+      const meterSum = readVal + uncachedVal + outVal;
+      const sRead = el('i', 'cache-seg-read');
+      const sMiss = el('i', 'cache-seg-miss');
+      const sOut = el('i', 'cache-seg-out');
+      if (meterSum > 0) {
+        sRead.style.width = `${(readVal / meterSum) * 100}%`;
+        sMiss.style.width = `${(uncachedVal / meterSum) * 100}%`;
+        sOut.style.width = `${(outVal / meterSum) * 100}%`;
+      }
+      meter.appendChild(sRead);
+      meter.appendChild(sMiss);
+      meter.appendChild(sOut);
+      hero.appendChild(meter);
+      frag.appendChild(hero);
+
+      const dl = el('dl', 'stats-grid cache-stats');
+      for (const [lbl, val] of [
+        ['Cache read', readVal],
+        ['Uncached input', uncachedVal],
+        ['Output', outVal],
+      ]) {
+        const cell = el('div');
+        cell.appendChild(el('dt', '', lbl));
+        const dd = el('dd');
+        dd.appendChild(el('strong', '', val > 0 || totalVal > 0 ? formatCompactDetail(val) : '—'));
+        if (val > 0 || totalVal > 0) dd.appendChild(el('span', 'speed-unit-sub', val === 1 ? ' tok' : ' toks'));
+        cell.appendChild(dd);
+        dl.appendChild(cell);
+      }
+      frag.appendChild(dl);
+      return frag;
+    }
+
+    if (name === 'quota') {
+      // 4. Quota hover card — GEMINI ONLY (no Claude / 3p siblings!)
+      const head = el('div', 'heading quota-hero');
+      const spot = el('div', 'quota-spotlight-head');
+      spot.appendChild(el('i', 'spot-dot'));
+      spot.appendChild(el('strong', 'spot-name', 'Gemini'));
+      head.appendChild(spot);
+
+      const modeToggle = el('div', 'composition-toggle');
+      for (const [val, lbl] of [['remaining', 'Left'], ['used', 'Used']]) {
+        const b = el('button', 'composition-toggle-btn', lbl);
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(quotaBarMode === val));
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          quotaBarMode = val;
+          localSet('apd-quota-bar-mode', val);
+          rerenderActiveCard();
+        });
+        modeToggle.appendChild(b);
+      }
+      head.appendChild(modeToggle);
+      frag.appendChild(head);
+
+      // Resolve Gemini-only 5h and Weekly windows
+      const groups = Array.isArray(m.quota?.groups) ? m.quota.groups : [];
+      const geminiGroup = groups.find((g) => /gemini/i.test(String(g.id || g.name || '')) && !/argon/i.test(String(g.id || g.name || '')))
+        || groups.find((g) => /gemini/i.test(String(g.id || g.name || '')))
+        || null;
+
+      const fiveWin = m.quota?.fiveHour || geminiGroup?.windows?.['5h'] || (
+        typeof m.quota?.sessionPercent === 'number'
+          ? { available: true, remaining: m.quota.sessionPercent / 100, resetAt: null }
+          : null
+      );
+      const weekWin = m.quota?.weekly || geminiGroup?.windows?.weekly || (
+        typeof m.quota?.weeklyPercent === 'number'
+          ? { available: true, remaining: m.quota.weeklyPercent / 100, resetAt: m.quota.resetAt || null }
+          : null
+      );
+
+      const details = el('div', 'quota-details');
+      const useChina = quotaResetTz === 'china';
+      const renderGeminiWindow = (titleText, iconSvg, winObj, durationMs) => {
+        const sec = el('section', 'quota-section');
+        const rem = typeof winObj?.remaining === 'number' && Number.isFinite(winObj.remaining)
+          ? Math.max(0, Math.min(1, winObj.remaining))
+          : null;
+        const displayRatio = rem === null ? null : (quotaBarMode === 'used' ? 1 - rem : rem);
+        const resetAt = winObj?.resetAt || winObj?.resetTime || null;
+        const cd = formatResetCountdown(resetAt);
+        const exact = formatResetExact(resetAt, { useChina, withZone: quotaResetMode === 'exact-tz' });
+        const inlineRight = quotaResetMode === 'countdown' ? cd : (exact || cd);
+
+        const rowTop = el('div', 'quota-row-top');
+        const nameWrap = el('span', 'quota-name');
+        nameWrap.appendChild(iconSvg);
+        nameWrap.appendChild(el('span', '', titleText));
+        rowTop.appendChild(nameWrap);
+        rowTop.appendChild(el('span', 'quota-reset-inline', inlineRight));
+        rowTop.appendChild(el('strong', '', displayRatio !== null ? `${(displayRatio * 100).toFixed(1)}%` : '—'));
+        sec.appendChild(rowTop);
+
+        const track = el('div', 'quota-track');
+        const fill = el('i', 'track-actual');
+        fill.style.width = `${displayRatio !== null ? displayRatio * 100 : 0}%`;
+        if (rem !== null && rem < 0.05) fill.style.background = 'var(--apd-danger)';
         track.appendChild(fill);
-        if (typeof pacePct === 'number' && Number.isFinite(pacePct)) {
-          const pace = el('div', 'apd-track-pace');
-          pace.style.left = `${Math.max(0, Math.min(100, pacePct))}%`;
+
+        let cycleLeft = typeof winObj?.cycleRemaining === 'number' ? winObj.cycleRemaining : null;
+        if (cycleLeft === null && resetAt) {
+          const rMs = Date.parse(resetAt);
+          if (Number.isFinite(rMs) && rMs > Date.now()) {
+            cycleLeft = Math.max(0, Math.min(1, (rMs - Date.now()) / durationMs));
+          }
+        }
+        if (cycleLeft !== null) {
+          const pace = el('span', 'track-pace');
+          pace.style.left = `${(quotaBarMode === 'used' ? 1 - cycleLeft : cycleLeft) * 100}%`;
           track.appendChild(pace);
         }
-        row.appendChild(track);
-        frag.appendChild(row);
+        sec.appendChild(track);
+
+        if (resetAt && cd !== '—') {
+          const sub = el('div', 'quota-sub-row');
+          const exactShort = formatResetExact(resetAt, { useChina, withZone: false });
+          sub.appendChild(el('span', '', exactShort ? `Resets in ${cd} · ${exactShort}` : `Resets in ${cd}`));
+          sec.appendChild(sub);
+        }
+        details.appendChild(sec);
       };
-      renderQuotaBar('5h Window', m.quota?.sessionPercent, m.quota?.sessionPacePercent);
-      renderQuotaBar('Weekly Window', m.quota?.weeklyPercent, m.quota?.weeklyPacePercent);
 
-      const groups = Array.isArray(m.quota?.groups) ? m.quota.groups : [];
-      for (const g of groups.slice(0, 4)) {
-        const wk = typeof g.windows?.weekly?.remaining === 'number' ? g.windows.weekly.remaining * 100 : g.weeklyPercent;
-        const h5 = typeof g.windows?.['5h']?.remaining === 'number' ? g.windows['5h'].remaining * 100 : g.sessionPercent;
-        renderQuotaBar(g.name || g.id || 'Group', wk ?? h5, null);
+      renderGeminiWindow('Five-hour quota', buildFiveIconSvg(), fiveWin, 5 * 3600 * 1000);
+      renderGeminiWindow('Weekly quota', buildWeekIconSvg(), weekWin, 7 * 86400 * 1000);
+      frag.appendChild(details);
+
+      // Bottom Reset Time & Timezone controls matching original screenshot
+      const resetRow = el('div', 'quota-reset-row');
+      const modeGrp = el('div', 'composition-toggle');
+      for (const [val, lbl] of [['countdown', 'Countdown'], ['exact', 'Exact time'], ['exact-tz', 'Exact + zone']]) {
+        const b = el('button', 'composition-toggle-btn', lbl);
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(quotaResetMode === val));
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          quotaResetMode = val;
+          localSet('apd-quota-reset-mode', val);
+          rerenderActiveCard();
+        });
+        modeGrp.appendChild(b);
       }
+      const tzGrp = el('div', 'composition-toggle');
+      for (const [val, lbl] of [['auto', 'Auto'], ['china', 'UTC+8']]) {
+        const b = el('button', 'composition-toggle-btn', lbl);
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(quotaResetTz === val));
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          quotaResetTz = val;
+          localSet('apd-quota-reset-tz', val);
+          rerenderActiveCard();
+        });
+        tzGrp.appendChild(b);
+      }
+      resetRow.appendChild(modeGrp);
+      resetRow.appendChild(tzGrp);
+      frag.appendChild(resetRow);
+      return frag;
+    }
 
-      const qBtn = el('button', 'apd-btn', 'Quota Tab');
-      qBtn.type = 'button';
-      qBtn.addEventListener('click', () => openPanel({ tab: 'quota' }));
-      const sBtn = el('button', 'apd-btn', 'Settings');
-      sBtn.type = 'button';
-      sBtn.addEventListener('click', () => openPanel({ tab: 'settings', settingsGroup: 'bar' }));
-      actions.appendChild(qBtn);
-      actions.appendChild(sBtn);
-    } else if (name === 'live') {
-      title.textContent = 'Running Sessions';
+    if (name === 'live') {
+      const head = el('div', 'heading');
+      head.appendChild(el('span', 'hero-label', 'Running Sessions'));
       const list = Array.isArray(m.liveSessions) ? m.liveSessions : [];
-      sub.textContent = `${list.length} active`;
+      head.appendChild(el('span', 'tag', `${list.length} active`));
+      frag.appendChild(head);
       for (const s of list.slice(0, 6)) {
-        const row = el('div', 'apd-quota-row-head');
+        const row = el('div', 'apd-live-row');
         row.appendChild(el('span', '', s.title || s.id || 'Session'));
         row.appendChild(el('span', 'dim', s.model || 'running'));
         frag.appendChild(row);
       }
-      const sessBtn = el('button', 'apd-btn', 'Sessions');
-      sessBtn.type = 'button';
-      sessBtn.addEventListener('click', () => openPanel({ tab: 'session' }));
-      actions.appendChild(sessBtn);
+      return frag;
     }
 
-    frag.appendChild(actions);
     return frag;
   }
 
   function positionCard(anchorBtn) {
     if (!cardEl || !anchorBtn?.isConnected) return;
     const rect = anchorBtn.getBoundingClientRect();
-    const width = activeCard === 'context' ? 384 : 316;
+    const width = activeCard === 'context' ? 384 : 320;
     const clampedLeft = Math.max(12, Math.min((window.innerWidth || 1280) - width - 12, rect.left + rect.width / 2 - width / 2));
     cardEl.style.left = `${Math.round(clampedLeft)}px`;
     const cardH = cardEl.offsetHeight || 220;
@@ -1260,6 +1833,7 @@
     clearTimeout(hoverOpenTimer);
     clearTimeout(hoverCloseTimer);
     activeCard = name;
+    cardAnchorBtn = anchorBtn;
     if (!cardEl) {
       cardEl = el('div', 'apd-card');
       cardEl.addEventListener('pointerenter', () => clearTimeout(hoverCloseTimer));
@@ -1280,6 +1854,7 @@
     clearTimeout(hoverCloseTimer);
     activeCard = null;
     pinnedCard = null;
+    cardAnchorBtn = null;
     if (cardEl) cardEl.hidden = true;
     if (shadowRoot) {
       for (const chip of shadowRoot.querySelectorAll('.chip,.live-chip')) {
