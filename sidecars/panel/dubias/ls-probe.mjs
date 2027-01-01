@@ -7,7 +7,7 @@ export const GET_CONVERSATION_METHOD = '/product.v1.ConversationService/GetConve
 export const DELETE_CONVERSATION_METHOD = '/product.v1.ConversationService/DeleteConversation';
 export const GET_TRAJECTORY_STEPS_METHOD = '/exa.language_server_pb.LanguageServerService/GetCascadeTrajectorySteps';
 
-export const DEFAULT_PROBE_TIMEOUT_MS = 180_000;
+export const DEFAULT_PROBE_TIMEOUT_MS = 300_000;
 export const DEFAULT_POLL_INTERVAL_MS = 750;
 const MAX_RESPONSE_CHARS = 250_000;
 
@@ -156,6 +156,8 @@ export async function probeChallengeWithLs({
   callLsRpc,
   model = null,
   prompt,
+  existingConversationId = null,
+  onConversationCreated = null,
   signal = undefined,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
@@ -178,25 +180,32 @@ export async function probeChallengeWithLs({
   }, Math.max(100, timeoutMs));
   if (typeof timeoutHandle.unref === 'function') timeoutHandle.unref();
 
-  let conversationId = null;
+  let conversationId = typeof existingConversationId === 'string' && existingConversationId.trim()
+    ? existingConversationId.trim()
+    : null;
 
   try {
-    // Strictly omit projectId and environmentId so zero workspace files are attached.
-    const createPayload = {
-      title: 'Dubias Probe',
-      tags: ['dubias-probe'],
-      prompt: [{ text: prompt }],
-      ...(typeof model === 'string' && model.trim() ? { model: model.trim() } : {}),
-    };
-
-    const created = await callLsRpc(CREATE_CONVERSATION_METHOD, createPayload, {
-      signal: deadlineController.signal,
-    });
-    conversationId = extractConversationId(created);
     if (!conversationId) {
-      throw Object.assign(new Error('CreateConversation did not return a conversationId'), {
-        code: 'CREATE_FAILED',
+      // Strictly omit projectId and environmentId so zero workspace files are attached.
+      const createPayload = {
+        title: 'Dubias Probe',
+        tags: ['dubias-probe'],
+        prompt: [{ text: prompt }],
+        ...(typeof model === 'string' && model.trim() ? { model: model.trim() } : {}),
+      };
+
+      const created = await callLsRpc(CREATE_CONVERSATION_METHOD, createPayload, {
+        signal: deadlineController.signal,
       });
+      conversationId = extractConversationId(created);
+      if (!conversationId) {
+        throw Object.assign(new Error('CreateConversation did not return a conversationId'), {
+          code: 'CREATE_FAILED',
+        });
+      }
+      if (typeof onConversationCreated === 'function') {
+        await Promise.resolve(onConversationCreated(conversationId)).catch(() => {});
+      }
     }
 
     // Poll GetConversation until RUN_STATE_IDLE.
@@ -262,35 +271,52 @@ export async function probeChallengeWithLs({
 
 /**
  * Sample all challenges sequentially via the isolated LS ConversationService probe.
+ * Supports resuming mid-run from initialAnswers and an existing in-flight conversationId.
  */
 export async function sampleChallengesWithLs({
   callLsRpc,
   model = null,
   challenges = [],
+  initialAnswers = [],
+  resumeConversationId = null,
   signal = undefined,
   onProgress = null,
+  onConversationCreated = null,
+  onStepComplete = null,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
 } = {}) {
-  const answers = [];
-  for (let i = 0; i < challenges.length; i++) {
+  const answers = Array.isArray(initialAnswers) ? initialAnswers.slice() : [];
+  let pendingCid = typeof resumeConversationId === 'string' && resumeConversationId.trim()
+    ? resumeConversationId.trim()
+    : null;
+
+  for (let i = answers.length; i < challenges.length; i++) {
     throwIfAborted(signal);
     const challenge = challenges[i];
     if (typeof onProgress === 'function') {
       onProgress({ step: i + 1, total: challenges.length });
     }
+    const existingCid = pendingCid;
+    pendingCid = null;
     const text = await probeChallengeWithLs({
       callLsRpc,
       model,
       prompt: challenge.prompt,
+      existingConversationId: existingCid,
+      onConversationCreated: (cid) => onConversationCreated?.({ step: i + 1, conversationId: cid }),
       signal,
       timeoutMs,
       pollIntervalMs,
     });
-    answers.push({
+    const answer = {
       text,
       expected_count: challenge.expected_count,
-    });
+    };
+    answers.push(answer);
+    if (typeof onStepComplete === 'function') {
+      await Promise.resolve(onStepComplete({ step: i + 1, answers: answers.slice() })).catch(() => {});
+    }
   }
   return answers;
 }

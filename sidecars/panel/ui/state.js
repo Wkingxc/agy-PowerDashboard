@@ -99,7 +99,7 @@
     sessionAudit: null,
     requestLogs: null,
     dubias: null,
-    dubiasSelectedModel: '',
+    dubiasSelectedModel: (function () { try { return localStorage.getItem('apd-dubias-model') || ''; } catch (_) { return ''; } })(),
     dubiasCustomModel: '',
     dubiasManual: { challenges: null, answers: ['', '', ''], label: '', result: null, error: null },
     accounts: null,

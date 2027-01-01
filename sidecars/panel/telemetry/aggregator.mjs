@@ -846,7 +846,7 @@ export class TelemetryAggregator {
     this._liveTrajectoryCache = new Map();
   }
 
-  async _getLiveConversationMetrics(conversationId, trajectoryStatus = null) {
+  async _getLiveConversationMetrics(conversationId, liveMeta = null) {
     if (!conversationId) return null;
     const hasGenFn = typeof this.lsClient?.getAllCascadeTrajectoryGeneratorMetadata === 'function'
       || typeof this.lsClient?.getCascadeTrajectoryGeneratorMetadata === 'function';
@@ -854,9 +854,23 @@ export class TelemetryAggregator {
     if (!hasGenFn && !hasStepsFn) return null;
 
     const key = String(conversationId).toLowerCase();
+    const trajectoryStatus = typeof liveMeta === 'string' ? liveMeta : (liveMeta?.status || null);
+    const isRunning = Boolean(liveMeta && typeof liveMeta === 'object' ? liveMeta.running : /RUNNING|STREAMING|GENERATING|EXECUTING|IN_PROGRESS/i.test(String(trajectoryStatus || '')));
+    const metaSig = liveMeta && typeof liveMeta === 'object'
+      ? `${liveMeta.status || ''}|${liveMeta.steps ?? ''}|${liveMeta.lastActiveAt || ''}`
+      : null;
+
     const cached = this._liveTrajectoryCache.get(key);
-    if (cached && this.now() - cached.at < 2000 && cached.status === trajectoryStatus) {
-      return cached.value;
+    if (cached) {
+      const age = this.now() - cached.at;
+      // When idle and trajectory metadata (status + stepCount + lastModifiedTime) hasn't changed,
+      // skip re-fetching thousands of steps completely (eliminates OOM & GC churn!).
+      if (metaSig && cached.metaSig === metaSig && (!isRunning || age < 3500)) {
+        return cached.value;
+      }
+      if (!metaSig && age < 3500 && cached.status === trajectoryStatus) {
+        return cached.value;
+      }
     }
     try {
       const fetchGenerators = async () => {
@@ -885,8 +899,8 @@ export class TelemetryAggregator {
         fetchSteps().catch(() => []),
       ]);
       const value = summarizeLiveTrajectory(generators, steps, this.lsClient?.modelAliases || null, trajectoryStatus);
-      this._liveTrajectoryCache.set(key, { at: this.now(), status: trajectoryStatus, value });
-      if (this._liveTrajectoryCache.size > 16) {
+      this._liveTrajectoryCache.set(key, { at: this.now(), status: trajectoryStatus, metaSig, value });
+      if (this._liveTrajectoryCache.size > 4) {
         const oldest = this._liveTrajectoryCache.keys().next().value;
         this._liveTrajectoryCache.delete(oldest);
       }
@@ -959,7 +973,7 @@ export class TelemetryAggregator {
       || null;
 
     const targetLiveMeta = targetCid ? liveList.find((s) => s.id === targetCid) || null : null;
-    const liveMetrics = targetCid ? await this._getLiveConversationMetrics(targetCid, targetLiveMeta?.status || null) : null;
+    const liveMetrics = targetCid ? await this._getLiveConversationMetrics(targetCid, targetLiveMeta) : null;
     const matchedHistory = normalizedCid
       ? historyList.find((h) => h.id === normalizedCid) || null
       : (historyList[0] || null);

@@ -398,6 +398,73 @@ test('dubias/dubias-service: multi-model selection, history comparison, clear-hi
     assert.equal(stopped.job.status, 'cancelled');
     assert.equal(slowDeleted, true, 'stop must trigger DeleteConversation cleanup');
     await slowService.dispose();
+
+    // 8) Durable checkpoint + automatic resume after sidecar restart!
+    const resumeDir = await mkdtemp(join(tmpdir(), 'apd-dubias-resume-'));
+    try {
+      const challenges = generateChallenges(3).map((c, idx) => ({
+        id: `challenge-${idx + 1}`,
+        index: idx + 1,
+        expected_count: c.expected_count,
+        prompt: c.prompt,
+      }));
+      // Simulate a crash mid-step-2: answer #1 already saved, probe conv-step-2 already created on LS!
+      await writeFile(join(resumeDir, 'dubias-state.json'), JSON.stringify({
+        schema: 1,
+        history: [],
+        lastJob: null,
+        activeJob: {
+          model: 'MODEL_PLACEHOLDER_M535',
+          modelLabel: 'Gemini Neon (XHigh)',
+          startedAt: Date.now() - 15000,
+          challenges,
+          answers: [{ text: makeNumericReply(300), expected_count: challenges[0].expected_count }],
+          activeConversationId: 'conv-resumed-step-2',
+        },
+      }), 'utf8');
+
+      const resumeCreates = [];
+      const resumeDeletes = [];
+      const resumeRpc = async (method, body) => {
+        if (method === CREATE_CONVERSATION_METHOD) {
+          resumeCreates.push(body.model);
+          return { conversationId: `conv-new-${resumeCreates.length}` };
+        }
+        if (method === GET_CONVERSATION_METHOD) {
+          return { state: { runState: 'RUN_STATE_IDLE' } };
+        }
+        if (method === GET_TRAJECTORY_STEPS_METHOD) {
+          return {
+            steps: [{ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', plannerResponse: { response: makeNumericReply(300) } }],
+          };
+        }
+        if (method === DELETE_CONVERSATION_METHOD) {
+          resumeDeletes.push(body.conversationId);
+          return {};
+        }
+        throw new Error(`Unexpected RPC: ${method}`);
+      };
+
+      const resumedSvc = createDubiasService({
+        paths: { stateDir: resumeDir, dubiasCacheDir: resumeDir },
+        callLsRpc: resumeRpc,
+        lmfpdModule: mockLmfpd,
+        useWorker: false,
+        pollIntervalMs: 5,
+      });
+      await resumedSvc.getState();
+      await resumedSvc.waitForActive();
+      const finalState = await resumedSvc.getState();
+
+      assert.equal(finalState.job.status, 'done', 'resumed job must auto-complete');
+      assert.equal(finalState.job.result.used, 3, 'resumed job must combine saved step 1 + resumed step 2 + new step 3');
+      assert.equal(resumeCreates.length, 1, 'must only create 1 new probe for step 3 (reusing step 2 conv)');
+      assert.deepEqual(resumeDeletes, ['conv-resumed-step-2', 'conv-new-1'], 'must clean up both resumed and new probes');
+      assert.equal(finalState.history.length, 1, 'completed run must be persisted in history');
+      await resumedSvc.dispose();
+    } finally {
+      await rm(resumeDir, { recursive: true, force: true });
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -27,12 +27,21 @@
       connDot.title = online ? APD.i18n.t('common.connected') : APD.i18n.t('common.disconnected');
     }
     if (nav) {
+      const dubJob = st.dubias && st.dubias.job;
+      const dubBusy = Boolean(dubJob && dubJob.busy);
       nav.querySelectorAll('button[data-tab]').forEach(function (btn) {
         const tab = btn.getAttribute('data-tab');
         const sel = tab === st.tab;
         btn.classList.toggle('selected', sel);
         btn.setAttribute('aria-selected', sel ? 'true' : 'false');
-        btn.textContent = APD.i18n.t('nav.' + tab);
+        let label = APD.i18n.t('nav.' + tab);
+        if (tab === 'fingerprint' && dubBusy) {
+          const stepTxt = dubJob.status === 'scoring'
+            ? '···'
+            : ((Number(dubJob.step) || 1) + '/' + (Number(dubJob.totalSteps) || 3));
+          label += ' ' + stepTxt;
+        }
+        btn.textContent = label;
       });
     }
   }
@@ -178,15 +187,37 @@
     clearTimeout(dubiasPollTimer);
     if (dubiasPayload && dubiasPayload.job && dubiasPayload.job.busy) {
       dubiasPollTimer = setTimeout(async function () {
-        const st = APD.state.get();
-        if (st.tab !== 'fingerprint') return;
+        const prevBusy = Boolean(APD.state.get().dubias && APD.state.get().dubias.job && APD.state.get().dubias.job.busy);
         const next = await APD.api.getDubias().catch(function () { return null; });
         if (next) {
           APD.state.set({ dubias: next });
+          if (prevBusy && next.job && !next.job.busy) {
+            if (next.job.status === 'done' && next.job.result) {
+              const top = next.job.result.rows && next.job.result.rows[0];
+              const msg = APD.i18n.getLang() === 'en'
+                ? 'Fingerprint done: ' + (top ? (top.name || top.model) : next.job.result.decision)
+                : '指纹检测完成：' + (top ? (top.name || top.model) : next.job.result.decision);
+              APD.state.showToast(msg);
+            } else if (next.job.error && next.job.status === 'error') {
+              APD.state.showToast(next.job.error);
+            }
+          }
           scheduleDubiasPoll(next);
+        } else {
+          // Transient sidecar hiccup or restart: keep retrying so we seamlessly reconnect & resume!
+          dubiasPollTimer = setTimeout(function () {
+            void syncDubiasBackground();
+          }, 2500);
         }
       }, 1500);
     }
+  }
+
+  async function syncDubiasBackground() {
+    const d = await APD.api.getDubias().catch(function () { return null; });
+    if (!d) return;
+    APD.state.set({ dubias: d });
+    scheduleDubiasPoll(d);
   }
 
   function navigate(tab, group) {
@@ -298,7 +329,9 @@
       } else if (el.hasAttribute('data-quota-refresh')) {
         loadTabData('quota');
       } else if (el.hasAttribute('data-dubias-pick')) {
-        APD.state.set({ dubiasSelectedModel: el.getAttribute('data-dubias-pick') || '', dubiasCustomModel: '' });
+        const picked = el.getAttribute('data-dubias-pick') || '';
+        try { localStorage.setItem('apd-dubias-model', picked); } catch (_) {}
+        APD.state.set({ dubiasSelectedModel: picked, dubiasCustomModel: '' });
       } else if (el.hasAttribute('data-settings-group')) {
         const grp = el.getAttribute('data-settings-group');
         APD.views.settings.setConfirmReset(false);
@@ -470,7 +503,9 @@
         APD.state.set({ range: target.value });
         loadTabData('overview');
       } else if (target.hasAttribute('data-dubias-model')) {
-        APD.state.set({ dubiasSelectedModel: target.value || '', dubiasCustomModel: '' });
+        const picked = target.value || '';
+        try { localStorage.setItem('apd-dubias-model', picked); } catch (_) {}
+        APD.state.set({ dubiasSelectedModel: picked, dubiasCustomModel: '' });
       } else if (target.hasAttribute('data-ov-from')) {
         APD.state.set({ customFrom: target.value });
         if (st.customTo) loadTabData('overview');
@@ -625,6 +660,16 @@
     const scroller = document.getElementById('apd-scroll');
     if (scroller) scroller.addEventListener('scroll', hideHeatTip, { passive: true });
 
+    // Re-attach to any running/resumed Dubias job whenever the panel becomes visible again
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') {
+        void syncDubiasBackground();
+      }
+    });
+    window.addEventListener('focus', function () {
+      void syncDubiasBackground();
+    });
+
     // Drag-and-drop chip reordering inside Settings -> Bar
     content.addEventListener('dragstart', function (e) {
       const item = e.target.closest('[data-chip-drag]');
@@ -706,6 +751,9 @@
     await APD.i18n.load(APD.state.get().preferences.language);
     renderActiveView();
     await loadTabData(APD.state.get().tab);
+    if (APD.state.get().tab !== 'fingerprint') {
+      void syncDubiasBackground();
+    }
   }
 
   if (document.readyState === 'loading') {

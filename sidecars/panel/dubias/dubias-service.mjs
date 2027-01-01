@@ -1,6 +1,9 @@
 // Dubias model fingerprinting service managing isolated LS probes, worker-thread scoring,
-// local reference-bank cache, and offline/manual challenge & scoring fallback.
-import { join } from 'node:path';
+// local reference-bank cache, durable checkpoint/auto-resume across restarts & tab switches,
+// multi-model comparison history, and offline/manual challenge & scoring fallback.
+import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { DUBIAS_ACTIONS } from '../../../shared/constants.mjs';
 import { buildDubiasPayload } from '../../../shared/api-contract.mjs';
 import {
@@ -15,6 +18,8 @@ import {
   sampleChallengesWithLs,
 } from './ls-probe.mjs';
 import { projectAnalysisResult, runScoringInWorker } from './dubias-worker.mjs';
+
+const MAX_RESUME_AGE_MS = 30 * 60 * 1000;
 
 function classifyErrorCode(err, signal) {
   if (signal?.aborted || err?.name === 'AbortError' || err?.code === 'CANCELLED') return 'CANCELLED';
@@ -36,6 +41,31 @@ function buildManualChallengesList(genFn) {
   }));
 }
 
+async function readJsonSafe(file) {
+  try {
+    return JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+}
+
+async function atomicWriteJson(file, obj) {
+  await mkdir(dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    const handle = await open(temp, 'wx', 0o600);
+    try {
+      await handle.writeFile(`${JSON.stringify(obj, null, 2)}\n`, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, file);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
 export function createDubiasService({
   paths = {},
   getTargetContext = null,
@@ -51,6 +81,8 @@ export function createDubiasService({
   probeTimeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
 } = {}) {
   const cachePath = paths?.dubiasCacheDir ? join(paths.dubiasCacheDir, 'data.bin') : undefined;
+  const stateDir = paths?.stateDir || paths?.dubiasCacheDir || null;
+  const stateFile = stateDir ? join(stateDir, 'dubias-state.json') : null;
   const genChallenges = lmfpdModule?.generateChallenges || generateChallenges;
   const loadDetectorFn = lmfpdModule?.loadDetector || loadDetector;
   const inspectCacheFn = lmfpdModule?.inspectBankCache || inspectBankCache;
@@ -64,6 +96,9 @@ export function createDubiasService({
   let activeController = null;
   let activePromise = null;
   let job = null;
+  let checkpoint = null; // { model, modelLabel, startedAt, challenges, answers, activeConversationId }
+  let stateLoadPromise = null;
+  let persistQueue = Promise.resolve();
 
   // Non-blocking initial cache inspection (zero network).
   if (cachePath) {
@@ -72,6 +107,66 @@ export function createDubiasService({
         if (info?.loaded) bank = info;
       })
       .catch(() => {});
+  }
+
+  function persistState() {
+    if (!stateFile) return Promise.resolve();
+    const payload = {
+      schema: 1,
+      history: history.slice(0, 30),
+      lastJob: job && !job.busy ? { ...job } : null,
+      activeJob: checkpoint ? {
+        model: checkpoint.model,
+        modelLabel: checkpoint.modelLabel,
+        startedAt: checkpoint.startedAt,
+        challenges: checkpoint.challenges,
+        answers: checkpoint.answers,
+        activeConversationId: checkpoint.activeConversationId,
+      } : null,
+    };
+    const op = persistQueue.then(() => atomicWriteJson(stateFile, payload).catch(() => {}));
+    persistQueue = op.catch(() => {});
+    return op;
+  }
+
+  function ensureStateLoaded({ autoResume = true } = {}) {
+    if (stateLoadPromise) return stateLoadPromise;
+    stateLoadPromise = (async () => {
+      if (!stateFile) return;
+      const saved = await readJsonSafe(stateFile);
+      if (!saved || typeof saved !== 'object') return;
+      if (Array.isArray(saved.history)) {
+        history = saved.history.slice(0, 30);
+      }
+      if (saved.lastJob && typeof saved.lastJob === 'object' && !job) {
+        job = { ...saved.lastJob, busy: false };
+      }
+      const savedActive = saved.activeJob;
+      if (
+        autoResume
+        && savedActive
+        && typeof savedActive === 'object'
+        && Array.isArray(savedActive.challenges)
+        && savedActive.challenges.length > 0
+        && typeof callLsRpc === 'function'
+        && (!savedActive.startedAt || (now() - savedActive.startedAt) < MAX_RESUME_AGE_MS)
+      ) {
+        // Seamlessly resume unfinished detection from saved checkpoint (including existing conversationId)!
+        launchSamplingRun({
+          model: savedActive.model || null,
+          modelLabel: savedActive.modelLabel || 'Active Model',
+          startedAt: savedActive.startedAt || now(),
+          challenges: savedActive.challenges,
+          initialAnswers: Array.isArray(savedActive.answers) ? savedActive.answers : [],
+          resumeConversationId: savedActive.activeConversationId || null,
+        });
+      } else if (savedActive) {
+        // Stale or unresumable checkpoint: clear it cleanly
+        checkpoint = null;
+        await persistState();
+      }
+    })();
+    return stateLoadPromise;
   }
 
   async function refreshContext() {
@@ -179,7 +274,147 @@ export function createDubiasService({
     }
   }
 
+  function launchSamplingRun({
+    model,
+    modelLabel,
+    startedAt,
+    challenges,
+    initialAnswers = [],
+    resumeConversationId = null,
+  }) {
+    const controller = new AbortController();
+    activeController = controller;
+
+    checkpoint = {
+      model,
+      modelLabel,
+      startedAt,
+      challenges,
+      answers: initialAnswers.slice(),
+      activeConversationId: resumeConversationId || null,
+    };
+
+    job = {
+      mode: 'auto',
+      model,
+      modelLabel,
+      busy: true,
+      step: Math.min(challenges.length, initialAnswers.length + 1),
+      totalSteps: challenges.length,
+      startedAt,
+      seconds: Math.max(0, Math.round((now() - startedAt) / 1000)),
+      status: initialAnswers.length >= challenges.length ? 'scoring' : 'sampling',
+      errorCode: null,
+      error: null,
+      result: null,
+    };
+    void persistState();
+
+    const runPromise = (async () => {
+      try {
+        const answers = await sampleChallengesWithLs({
+          callLsRpc,
+          model,
+          challenges,
+          initialAnswers,
+          resumeConversationId,
+          signal: controller.signal,
+          timeoutMs: probeTimeoutMs,
+          pollIntervalMs,
+          onProgress: ({ step }) => {
+            if (job) {
+              job.step = step;
+              job.status = 'sampling';
+              job.seconds = Math.max(0, Math.round((now() - startedAt) / 1000));
+            }
+          },
+          onConversationCreated: async ({ conversationId }) => {
+            if (checkpoint) {
+              checkpoint.activeConversationId = conversationId;
+              await persistState();
+            }
+          },
+          onStepComplete: async ({ answers: nextAnswers }) => {
+            if (checkpoint) {
+              checkpoint.answers = nextAnswers;
+              checkpoint.activeConversationId = null;
+              await persistState();
+            }
+          },
+        });
+
+        if (job) {
+          job.status = 'scoring';
+          job.step = challenges.length;
+        }
+        const { result, bank: nextBank } = await scoreAnswers(answers, controller.signal);
+        if (nextBank) bank = nextBank;
+        manualFallback = null;
+        checkpoint = null;
+        const seconds = Math.max(0, Math.round((now() - startedAt) / 1000));
+        job = {
+          ...job,
+          busy: false,
+          seconds,
+          status: 'done',
+          errorCode: null,
+          error: null,
+          result,
+        };
+        pushHistory({
+          mode: 'auto',
+          modelId: model,
+          modelLabel,
+          status: 'done',
+          seconds,
+          result,
+          error: null,
+        });
+        await persistState();
+      } catch (err) {
+        const errorCode = classifyErrorCode(err, controller.signal);
+        if (errorCode === 'LS_OFFLINE' || errorCode === 'CREATE_FAILED') {
+          manualFallback = {
+            reason: errorCode,
+            challenges,
+          };
+        }
+        checkpoint = null;
+        const seconds = Math.max(0, Math.round((now() - startedAt) / 1000));
+        const errMsg = err instanceof Error ? err.message : String(err);
+        job = {
+          ...job,
+          busy: false,
+          seconds,
+          status: errorCode === 'CANCELLED' ? 'cancelled' : 'error',
+          errorCode,
+          error: errMsg,
+          result: null,
+        };
+        if (errorCode !== 'CANCELLED') {
+          pushHistory({
+            mode: 'auto',
+            modelId: model,
+            modelLabel,
+            status: 'error',
+            seconds,
+            result: null,
+            error: errMsg,
+          });
+        }
+        await persistState();
+      } finally {
+        if (activeController === controller) activeController = null;
+        if (activePromise === runPromise) activePromise = null;
+      }
+    })();
+
+    activePromise = runPromise;
+    return runPromise;
+  }
+
   async function handleStart(body = {}) {
+    await ensureStateLoaded({ autoResume: false });
     if (activePromise) {
       throw Object.assign(new Error('A Dubias detection job is already running'), {
         code: 'ALREADY_RUNNING',
@@ -213,106 +448,20 @@ export function createDubiasService({
         error: 'Antigravity Language Server is offline; use manual challenges below.',
         result: null,
       };
+      await persistState();
       return snapshot();
     }
 
-    const controller = new AbortController();
-    activeController = controller;
     const startedAt = now();
     const challenges = buildManualChallengesList(genChallenges);
-
-    job = {
-      mode: 'auto',
+    const runPromise = launchSamplingRun({
       model,
       modelLabel,
-      busy: true,
-      step: 0,
-      totalSteps: challenges.length,
       startedAt,
-      seconds: 0,
-      status: 'sampling',
-      errorCode: null,
-      error: null,
-      result: null,
-    };
-
-    const runPromise = (async () => {
-      try {
-        const answers = await sampleChallengesWithLs({
-          callLsRpc,
-          model,
-          challenges,
-          signal: controller.signal,
-          timeoutMs: probeTimeoutMs,
-          pollIntervalMs,
-          onProgress: ({ step }) => {
-            if (job) {
-              job.step = step;
-              job.status = 'sampling';
-            }
-          },
-        });
-
-        if (job) job.status = 'scoring';
-        const { result, bank: nextBank } = await scoreAnswers(answers, controller.signal);
-        if (nextBank) bank = nextBank;
-        manualFallback = null;
-        const seconds = Math.max(0, Math.round((now() - startedAt) / 1000));
-        job = {
-          ...job,
-          busy: false,
-          seconds,
-          status: 'done',
-          errorCode: null,
-          error: null,
-          result,
-        };
-        pushHistory({
-          mode: 'auto',
-          modelId: model,
-          modelLabel,
-          status: 'done',
-          seconds,
-          result,
-          error: null,
-        });
-      } catch (err) {
-        const errorCode = classifyErrorCode(err, controller.signal);
-        if (errorCode === 'LS_OFFLINE' || errorCode === 'CREATE_FAILED') {
-          manualFallback = {
-            reason: errorCode,
-            challenges,
-          };
-        }
-        const seconds = Math.max(0, Math.round((now() - startedAt) / 1000));
-        const errMsg = err instanceof Error ? err.message : String(err);
-        job = {
-          ...job,
-          busy: false,
-          seconds,
-          status: errorCode === 'CANCELLED' ? 'cancelled' : 'error',
-          errorCode,
-          error: errMsg,
-          result: null,
-        };
-        if (errorCode !== 'CANCELLED') {
-          pushHistory({
-            mode: 'auto',
-            modelId: model,
-            modelLabel,
-            status: 'error',
-            seconds,
-            result: null,
-            error: errMsg,
-          });
-        }
-      } finally {
-        if (activeController === controller) activeController = null;
-        if (activePromise === runPromise) activePromise = null;
-      }
-    })();
-
-    activePromise = runPromise;
+      challenges,
+      initialAnswers: [],
+      resumeConversationId: null,
+    });
 
     // Optional waitForCompletion flag for deterministic synchronous callers/tests.
     if (body?.wait === true) {
@@ -323,14 +472,18 @@ export function createDubiasService({
   }
 
   async function handleStop() {
+    await ensureStateLoaded({ autoResume: false });
+    checkpoint = null;
     abortActive();
     if (activePromise) {
       await activePromise.catch(() => {});
     }
+    await persistState();
     return snapshot();
   }
 
   async function handleManualChallenges() {
+    await ensureStateLoaded();
     await refreshContext();
     const challenges = buildManualChallengesList(genChallenges);
     manualFallback = {
@@ -341,6 +494,7 @@ export function createDubiasService({
   }
 
   async function handleManualScore(body = {}) {
+    await ensureStateLoaded();
     if (activePromise) {
       throw Object.assign(new Error('Cannot score manually while an active probe is running'), {
         code: 'ALREADY_RUNNING',
@@ -409,6 +563,7 @@ export function createDubiasService({
         result,
         error: null,
       });
+      await persistState();
       return snapshot();
     } catch (err) {
       const errorCode = classifyErrorCode(err, controller.signal);
@@ -427,14 +582,21 @@ export function createDubiasService({
         error: err instanceof Error ? err.message : String(err),
         result: null,
       };
+      await persistState();
       return snapshot();
     } finally {
       if (activeController === controller) activeController = null;
     }
   }
 
+  // Trigger non-blocking state hydration & auto-resume shortly after creation.
+  if (stateFile) {
+    void ensureStateLoaded({ autoResume: true }).catch(() => {});
+  }
+
   return {
     async getState() {
+      await ensureStateLoaded({ autoResume: true });
       await refreshContext();
       return snapshot();
     },
@@ -452,17 +614,25 @@ export function createDubiasService({
       if (action === 'manual-challenges') return handleManualChallenges();
       if (action === 'manual-score') return handleManualScore(body);
       if (action === 'clear-history') {
+        await ensureStateLoaded();
         history = [];
+        await persistState();
         return snapshot();
       }
       return snapshot();
     },
 
+    async waitForActive() {
+      if (activePromise) await activePromise.catch(() => {});
+    },
+
     async dispose() {
+      if (stateLoadPromise) await stateLoadPromise.catch(() => {});
       abortActive();
       if (activePromise) {
         await activePromise.catch(() => {});
       }
+      await persistQueue.catch(() => {});
     },
   };
 }
