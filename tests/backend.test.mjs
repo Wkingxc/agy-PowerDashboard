@@ -637,6 +637,18 @@ test('LedgerWriter + TelemetryAggregator: persists live LS trajectory requests i
     async getUserStatus() {
       return { identity: accountHash, accountLabel: 't***@example.com', credits: null, modelAliases: this.modelAliases };
     },
+    async getQuotaSummary() {
+      return [
+        {
+          id: 'gemini',
+          name: 'Gemini',
+          windows: {
+            '5h': { available: true, remaining: 0.85, resetAt: '2027-01-01T20:00:00Z' },
+            weekly: { available: true, remaining: 0.75, resetAt: '2027-01-08T12:00:00Z' },
+          },
+        },
+      ];
+    },
     async getAllCascadeTrajectories() {
       return {
         trajectorySummaries: {
@@ -701,6 +713,17 @@ test('LedgerWriter + TelemetryAggregator: persists live LS trajectory requests i
     assert.equal(sess.status, 200);
     assert.equal(sess.json.sessions[0].id, convId);
     assert.equal(sess.json.sessions[0].title, 'Live Sync Test Session');
+
+    // Strict new-chat /api/metrics?strict=1 must NOT leak the previous conversation's speed/context/cache
+    const newChatMet = await httpCall(port, { path: `${API_ROUTES.METRICS}?strict=1` });
+    assert.equal(newChatMet.status, 200);
+    assert.equal(newChatMet.json.newChat, true);
+    assert.equal(newChatMet.json.conversationId, null);
+    assert.equal(newChatMet.json.speed.tokensPerSec, null);
+    assert.equal(newChatMet.json.context.usedTokens, 0);
+    assert.equal(newChatMet.json.context.percent, null);
+    assert.equal(newChatMet.json.cache.totalTokens, 0);
+    assert.equal(newChatMet.json.quota.weeklyPercent, 75, 'account-wide quota must remain visible on new chat');
   } finally {
     await panel.close();
     await rm(tmp.root, { recursive: true, force: true });

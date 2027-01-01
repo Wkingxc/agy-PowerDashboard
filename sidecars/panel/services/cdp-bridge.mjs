@@ -195,7 +195,7 @@ export class CdpBridge {
       }
     } else if (msg.type === 'requestMetrics' && this.getMetrics) {
       const conversationId = typeof msg.payload?.conversationId === 'string' ? msg.payload.conversationId : null;
-      const metrics = await this.getMetrics({ conversationId }).catch(() => null);
+      const metrics = await this.getMetrics({ conversationId, strictConversation: true }).catch(() => null);
       if (metrics) await this.pushMetrics(metrics).catch(() => {});
     }
   }
@@ -207,9 +207,15 @@ export class CdpBridge {
         expression: `(() => {
           const m = String(location.pathname || '').match(/\\/c\\/([0-9a-f-]{36})/i);
           if (m) return m[1].toLowerCase();
-          const el = document.querySelector('[data-testid="conversation-view"][data-cascade-id]');
-          const id = el && el.getAttribute('data-cascade-id');
-          return id && /^[0-9a-f-]{36}$/i.test(id) ? id.toLowerCase() : null;
+          const views = Array.from(document.querySelectorAll('[data-testid="conversation-view"][data-cascade-id]'));
+          for (const el of views) {
+            if (el.closest('[hidden],[inert]')) continue;
+            const r = el.getBoundingClientRect();
+            if (!r || r.width <= 0 || r.height <= 0) continue;
+            const id = el.getAttribute('data-cascade-id');
+            if (id && /^[0-9a-f-]{36}$/i.test(id)) return id.toLowerCase();
+          }
+          return null;
         })()`,
         returnByValue: true,
       });
@@ -312,7 +318,7 @@ export class CdpBridge {
         } catch {}
         if (this.getMetrics) {
           const conversationId = await this.readActiveConversationId().catch(() => null);
-          const metrics = await this.getMetrics({ conversationId }).catch(() => null);
+          const metrics = await this.getMetrics({ conversationId, strictConversation: true }).catch(() => null);
           if (metrics) await this.pushMetrics(metrics).catch(() => {});
         }
       }

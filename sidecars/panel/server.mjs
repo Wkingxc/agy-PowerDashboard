@@ -412,9 +412,11 @@ export async function createPanelServer({
       if (pathname === API_ROUTES.METRICS) {
         if (method !== 'GET') return sendJson(res, 405, buildApiError('METHOD_NOT_ALLOWED', 'GET required', { status: 405 }));
         const forceQuota = url.searchParams.get('force') === '1';
-        const conversationId = url.searchParams.get('conversationId') || null;
+        const rawCid = url.searchParams.get('conversationId') || null;
+        const strictConversation = url.searchParams.get('strict') === '1' || rawCid === 'none';
+        const conversationId = rawCid === 'none' ? null : rawCid;
         const [payload, updateInfo] = await Promise.all([
-          aggregator.getMetrics({ conversationId, forceQuota }),
+          aggregator.getMetrics({ conversationId, strictConversation, forceQuota }),
           updService.getStatus().catch(() => null),
         ]);
         return sendJson(res, 200, updateInfo ? { ...payload, update: updateInfo } : payload);

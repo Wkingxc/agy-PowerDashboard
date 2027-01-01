@@ -803,11 +803,22 @@
   }
 
   function getCurrentConversationId() {
+    const fromComposer = composer?.box?.closest?.('[data-testid="conversation-view"][data-cascade-id]');
+    const composerAttr = fromComposer?.getAttribute?.('data-cascade-id');
+    if (composerAttr && GUID_RE.test(composerAttr)) return composerAttr.toLowerCase();
+
     const match = String(window.location?.pathname || '').match(/\/c\/([0-9a-f-]{36})/i);
     if (match && GUID_RE.test(match[1])) return match[1].toLowerCase();
-    const convView = document.querySelector('[data-testid="conversation-view"][data-cascade-id]');
-    const attr = convView?.getAttribute('data-cascade-id');
-    return attr && GUID_RE.test(attr) ? attr.toLowerCase() : null;
+
+    const views = Array.from(document.querySelectorAll('[data-testid="conversation-view"][data-cascade-id]'));
+    for (const view of views) {
+      if (view.closest?.('[hidden],[inert]')) continue;
+      const r = view.getBoundingClientRect?.();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      const attr = view.getAttribute('data-cascade-id');
+      if (attr && GUID_RE.test(attr)) return attr.toLowerCase();
+    }
+    return null;
   }
 
   function findComposer() {
@@ -1120,13 +1131,25 @@
     return btn;
   }
 
+  function isEmptyNewConversation(m) {
+    if (!m || typeof m !== 'object') return false;
+    if (m.newChat === true) return true;
+    const hasSpeed = typeof m.speed?.tokensPerSec === 'number' && Number.isFinite(m.speed.tokensPerSec);
+    const hasCtx = (Number(m.context?.usedTokens) || 0) > 0;
+    const hasCache = (Number(m.cache?.totalTokens) || 0) > 0 || (Number(m.cache?.readTokens) || 0) > 0;
+    return !hasSpeed && !hasCtx && !hasCache && !m.conversationId;
+  }
+
   function renderChips() {
     if (!barEl) return;
     barEl.replaceChildren();
     const order = Array.isArray(prefs.barOrder) && prefs.barOrder.length ? prefs.barOrder : FORK_DEFAULTS.barOrder;
     const hiddenSet = new Set(Array.isArray(prefs.barHidden) ? prefs.barHidden : []);
+    const emptyChat = isEmptyNewConversation(metrics);
     for (const key of order) {
       if (hiddenSet.has(key)) continue;
+      // On a brand-new conversation (before first response), hide speed & cache so stale old-chat numbers never show
+      if (emptyChat && (key === 'speed' || key === 'cache')) continue;
       barEl.appendChild(buildChipElement(key));
     }
 
@@ -2581,11 +2604,47 @@
     if (turnPopAnchor && !turnPopAnchor.isConnected) hideTurnPopover();
   }
 
+  let observedCid = undefined;
+
+  function resetForConversationSwitch(nextCid) {
+    observedCid = nextCid;
+    speedHistory = [];
+    hideTurnPopover();
+    if (!nextCid) {
+      // Immediately clear stale per-conversation values while keeping account-wide quota & update badge
+      metrics = metrics
+        ? {
+            ...metrics,
+            conversationId: null,
+            newChat: true,
+            model: null,
+            speed: { tokensPerSec: null, sessionTokensPerSec: null, e2eTokensPerSec: null, peakTokensPerSec: null, recentTps: [], ttftSeconds: null, latestTtftSeconds: null, turns: [], totalCompletedTurns: 0, status: null, outputTokens: 0, durationMs: 0 },
+            context: { usedTokens: 0, maxTokens: 0, remainingTokens: 0, percent: null, rounds: 0, steps: 0, compactions: 0, bloatCount: 0, requests: 0, trend: [], segments: [] },
+            cache: { totalTokens: 0, readTokens: 0, writeTokens: 0, uncachedTokens: 0, outputTokens: 0, hitRate: null },
+          }
+        : null;
+      tierWidthCache = null;
+      renderChips();
+      if (activeCard && cardEl && !cardEl.hidden) {
+        cardEl.replaceChildren(buildCardContent(activeCard));
+      }
+      scheduleLayout();
+      syncTurnFooters();
+    }
+    void pollSidecar();
+  }
+
   function scanAndMount() {
     if (disposed) return;
     const found = findComposer();
     if (found && (!composer || composer.row !== found.row || !hostNode?.isConnected)) {
       mountToComposer(found);
+    }
+    const curCid = getCurrentConversationId();
+    if (observedCid !== undefined && curCid !== observedCid) {
+      resetForConversationSwitch(curCid);
+    } else if (observedCid === undefined) {
+      observedCid = curCid;
     }
     syncTurnFooters();
   }
@@ -2604,6 +2663,14 @@
 
   function updateMetrics(nextMetrics) {
     if (disposed || !nextMetrics || typeof nextMetrics !== 'object') return;
+    const curCid = getCurrentConversationId();
+    // Ignore stale out-of-order payloads belonging to a different conversation
+    if (curCid === null && nextMetrics.conversationId && !nextMetrics.newChat) {
+      return;
+    }
+    if (curCid && nextMetrics.conversationId && String(nextMetrics.conversationId).toLowerCase() !== curCid) {
+      return;
+    }
     metrics = nextMetrics;
     if (nextMetrics.update && typeof nextMetrics.update === 'object') {
       const nextUpd = nextMetrics.update;
@@ -2613,7 +2680,9 @@
         updateState = nextUpd;
       }
     }
-    if (typeof nextMetrics.speed?.tokensPerSec === 'number' && Number.isFinite(nextMetrics.speed.tokensPerSec)) {
+    if (nextMetrics.newChat) {
+      speedHistory = [];
+    } else if (typeof nextMetrics.speed?.tokensPerSec === 'number' && Number.isFinite(nextMetrics.speed.tokensPerSec)) {
       speedHistory.push(nextMetrics.speed.tokensPerSec);
       if (speedHistory.length > 24) speedHistory = speedHistory.slice(-24);
     }
@@ -2655,13 +2724,20 @@
 
   async function pollSidecar() {
     const cid = getCurrentConversationId();
+    if (observedCid !== undefined && cid !== observedCid) {
+      observedCid = cid;
+      speedHistory = [];
+      hideTurnPopover();
+    }
     if (typeof window.__APD_SEND__ === 'function') {
       window.__APD_SEND__('requestMetrics', { conversationId: cid });
     }
     const base = resolveSidecarUrl();
     if (!base || typeof fetch !== 'function') return;
     try {
-      const mUrl = cid ? `${base}/api/metrics?conversationId=${encodeURIComponent(cid)}` : `${base}/api/metrics`;
+      const mUrl = cid
+        ? `${base}/api/metrics?strict=1&conversationId=${encodeURIComponent(cid)}`
+        : `${base}/api/metrics?strict=1`;
       const [mRes, pRes] = await Promise.all([
         fetch(mUrl, { cache: 'no-store' }),
         fetch(`${base}/api/preferences`, { cache: 'no-store' }),

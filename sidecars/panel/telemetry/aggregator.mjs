@@ -1105,28 +1105,37 @@ export class TelemetryAggregator {
     }
   }
 
-  async getMetrics({ conversationId = null, forceQuota = false } = {}) {
+  async getMetrics({ conversationId = null, strictConversation = false, forceQuota = false } = {}) {
     const [{ connected, groups }, liveList, historyList] = await Promise.all([
       this._refreshLiveQuota(forceQuota),
       this._getLiveSessions(),
       this.ledgerReader.readHistorySessions().catch(() => []),
     ]);
 
-    const normalizedCid = typeof conversationId === 'string' && conversationId.trim()
+    const normalizedCid = typeof conversationId === 'string' && conversationId.trim() && conversationId.trim().toLowerCase() !== 'none'
       ? conversationId.trim().toLowerCase()
       : null;
-    const targetCid = normalizedCid
-      || liveList.find((s) => s.running)?.id
-      || liveList[0]?.id
-      || null;
+    const isEmptyNewChat = Boolean(strictConversation && !normalizedCid);
+    const targetCid = isEmptyNewChat
+      ? null
+      : (normalizedCid
+        || liveList.find((s) => s.running)?.id
+        || liveList[0]?.id
+        || null);
 
     const targetLiveMeta = targetCid ? liveList.find((s) => s.id === targetCid) || null : null;
     const liveMetrics = targetCid ? await this._getLiveConversationMetrics(targetCid, targetLiveMeta) : null;
-    const matchedHistory = normalizedCid
-      ? historyList.find((h) => h.id === normalizedCid) || null
-      : (historyList[0] || null);
-    const activeSession = liveMetrics || matchedHistory || (!normalizedCid ? historyList[0] : null) || null;
-    const normCtx = normalizeContextMetrics(activeSession?.context, activeSession?.model);
+    const matchedHistory = isEmptyNewChat
+      ? null
+      : (normalizedCid
+        ? historyList.find((h) => h.id === normalizedCid) || null
+        : (historyList[0] || null));
+    const activeSession = isEmptyNewChat
+      ? null
+      : (liveMetrics || matchedHistory || (!normalizedCid ? historyList[0] : null) || null);
+    const normCtx = activeSession
+      ? normalizeContextMetrics(activeSession.context, activeSession.model)
+      : { usedTokens: 0, maxTokens: 0, percent: null, segments: [] };
 
     const primaryGroup = choosePrimaryQuotaGroup(groups, activeSession?.model);
     const activeFamily = primaryGroup
@@ -1167,6 +1176,8 @@ export class TelemetryAggregator {
     const payload = buildMetricsPayload({
       timestamp: nowMs,
       connected,
+      conversationId: targetCid,
+      newChat: isEmptyNewChat,
       model: activeSession?.model || null,
       speed: {
         tokensPerSec: activeSession?.tps ?? null,

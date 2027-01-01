@@ -70,12 +70,16 @@ export function buildMetricsPayload({
   cache = { readTokens: 0, writeTokens: 0, hitRate: null },
   quota = { weeklyPercent: null, sessionPercent: null, resetAt: null, forecast: null },
   liveSessions = [],
+  conversationId = null,
+  newChat = false,
   update = null,
 } = {}) {
   return {
     ok: true,
     timestamp,
     connected: Boolean(connected),
+    conversationId,
+    newChat: Boolean(newChat),
     model,
     speed,
     context,
