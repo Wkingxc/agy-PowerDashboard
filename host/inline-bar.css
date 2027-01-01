@@ -400,8 +400,7 @@ svg.cat-badge .speed-bolt-icon {
 }
 
 .cache-total {
-  display: inline-flex;
-  align-items: baseline;
+  display: inline;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }

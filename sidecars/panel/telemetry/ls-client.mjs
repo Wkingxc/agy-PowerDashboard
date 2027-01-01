@@ -595,8 +595,69 @@ export class AntigravityLsClient {
     return this.call('GetAllCascadeTrajectories', {});
   }
 
-  async getCascadeTrajectorySteps(cascadeId, { startIndex = 0, endIndex = 500 } = {}) {
+  async getCascadeTrajectorySteps(cascadeId, { startIndex = 0, endIndex = 500, stepOffset = undefined } = {}) {
+    if (stepOffset !== undefined) {
+      return this.call('GetCascadeTrajectorySteps', { cascadeId, stepOffset, trajectoryVerbosity: 3 });
+    }
     return this.call('GetCascadeTrajectorySteps', { cascadeId, startIndex, endIndex });
+  }
+
+  async getCascadeTrajectoryGeneratorMetadata(cascadeId, { generatorMetadataOffset = 0 } = {}) {
+    return this.call('GetCascadeTrajectoryGeneratorMetadata', {
+      cascadeId,
+      generatorMetadataOffset,
+      includeMessages: false,
+    });
+  }
+
+  async getAllCascadeTrajectorySteps(cascadeId, { maxPages = 128 } = {}) {
+    const all = [];
+    let offset = 0;
+    const seenOffsets = new Set();
+    const seenFingerprints = new Set();
+    for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
+      if (seenOffsets.has(offset)) break;
+      seenOffsets.add(offset);
+      const page = await this.getCascadeTrajectorySteps(cascadeId, { stepOffset: offset });
+      const items = Array.isArray(page?.steps) ? page.steps : [];
+      if (!items.length) break;
+      const ids = items.map((it) => it?.id ?? it?.stepId ?? it?.metadata?.id).filter(Boolean);
+      if (ids.length === items.length) {
+        const fp = JSON.stringify(ids);
+        if (seenFingerprints.has(fp)) break;
+        seenFingerprints.add(fp);
+      }
+      all.push(...items);
+      offset += items.length;
+    }
+    return all;
+  }
+
+  async getAllCascadeTrajectoryGeneratorMetadata(cascadeId, { maxPages = 128 } = {}) {
+    const all = [];
+    let offset = 0;
+    const seenOffsets = new Set();
+    const seenFingerprints = new Set();
+    for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
+      if (seenOffsets.has(offset)) break;
+      seenOffsets.add(offset);
+      const page = await this.getCascadeTrajectoryGeneratorMetadata(cascadeId, { generatorMetadataOffset: offset });
+      const items = Array.isArray(page?.generatorMetadata)
+        ? page.generatorMetadata
+        : (Array.isArray(page?.generatorMetadatas) ? page.generatorMetadatas : []);
+      if (!items.length) break;
+      const ids = items
+        .map((it) => it?.id ?? it?.generatorId ?? it?.responseId ?? it?.chatModel?.responseId ?? it?.chatModel?.usage?.responseId)
+        .filter(Boolean);
+      if (ids.length === items.length) {
+        const fp = JSON.stringify(ids);
+        if (seenFingerprints.has(fp)) break;
+        seenFingerprints.add(fp);
+      }
+      all.push(...items);
+      offset += items.length;
+    }
+    return all;
   }
 
   async getCascadeTrajectory(cascadeId) {

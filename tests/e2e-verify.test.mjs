@@ -654,10 +654,110 @@ test('e2e regression: plugin:// panelUrl, non-zero context percent from usedFrac
     assert.ok(!barSrc.includes('hostNode.style.cssText ='), 'must never wipe --apd-* theme vars via style.cssText');
     assert.ok(barCss.includes('width: 12px') && barCss.includes('radial-gradient(circle, transparent 43%, #000 47%)'), 'context-ring must match verbatim 12px 43%/47% conic-gradient mask');
     assert.ok(barCss.includes('width: 14px') && barCss.includes('stroke-width: 2.35'), 'quota-ring must match verbatim 14px 2.35 stroke-width');
+    assert.ok(/\.cache-total\s*\{\s*display:\s*inline;/.test(barCss), '.cache-total must use display: inline so space before " tok" is never collapsed');
     assert.ok(barSrc.includes("return 'Ctx';") && barSrc.includes("return 'Wk';"), 'inline status bar labels must stay English regardless of panel language');
     assert.ok(barSrc.includes('Latest decode') && barSrc.includes('Session Token · Cache') && barSrc.includes('Five-hour quota'), 'hover cards must match original upper-half layouts');
     assert.ok(barSrc.includes('GEMINI ONLY') && !barSrc.includes('quota-siblings'), 'quota hover card must show Gemini only without Claude siblings');
     assert.ok(bundle.includes('window.__apdInlineBar.dispose'), 'CDP bundle must hot-swap dispose stale instances on sidecar reload');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('e2e regression: exact original GetCascadeTrajectoryGeneratorMetadata + rate-quality (RATE_VERSION=4) TPS calculation', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'apd-rate-v4-'));
+  try {
+    const paths = {
+      pluginId: 'agy-powerdashboard',
+      profile: tmp,
+      log: join(tmp, 'ls.log'),
+      logCandidates: [],
+      stateDir: join(tmp, 'state'),
+      settingsFile: join(tmp, 'state', 'settings.json'),
+      preferencesFile: join(tmp, 'state', 'preferences.json'),
+      dataDir: join(tmp, 'data'),
+      wallpaperDir: join(tmp, 'state', 'wallpapers'),
+      pricingFile: join(tmp, 'state', 'pricing-overrides.json'),
+      pricingCacheFile: join(tmp, 'data', 'pricing-official-cache.json'),
+      dubiasCacheDir: join(tmp, 'data', 'dubias'),
+      accountsDir: join(tmp, 'state', 'accounts'),
+      migrationSentinelFile: join(tmp, 'data', '.migrated-from-pulse-v1.json'),
+      pluginConfig: join(tmp, 'config.json'),
+      pluginsDir: join(tmp, 'plugins'),
+      pluginInstallDir: join(tmp, 'plugins', 'agy-powerdashboard'),
+    };
+    const cid = '22222222-3333-4444-8555-666666666666';
+    const fakeLs = {
+      server: { port: 12345, csrf: 'c', pid: process.pid },
+      modelAliases: new Map([['model_placeholder_m535', 'Gemini Neon (XHigh)']]),
+      async getUserStatus() { return { identity: sha256('rate-test'), accountLabel: 'u***@e.com', credits: null, modelAliases: this.modelAliases, rawModels: [] }; },
+      async getQuotaSummary() { return [{ id: 'gemini', name: 'Gemini', windows: { '5h': { available: true, remaining: 0.9, resetAt: new Date(Date.now() + 3600000).toISOString() }, weekly: { available: true, remaining: 0.94, resetAt: new Date(Date.now() + 86400000).toISOString() } } }]; },
+      async getAllCascadeTrajectories() { return { trajectorySummaries: {} }; },
+      async getCascadeTrajectorySteps() {
+        return { steps: [{ type: 'CORTEX_STEP_TYPE_USER_INPUT' }] };
+      },
+      async getAllCascadeTrajectoryGeneratorMetadata() {
+        return [
+          // Qualified sample #1: 300 out / 2.0s = 150.0 tok/s, TTFT = 1.0s
+          {
+            stepIndices: [1],
+            chatModel: {
+              model: 'model_placeholder_m535',
+              streamingDuration: '2.0s',
+              timeToFirstToken: '1.0s',
+              chatStartMetadata: { contextWindowMetadata: { maxContextTokens: 512000, estimatedTokensUsed: 50000 } },
+              usage: { responseId: 'r1', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', inputTokens: 10000, cacheReadTokens: 40000, cacheWriteTokens: 0, outputTokens: 300 },
+            },
+          },
+          // Quarantined short-window sample (< 1s): 40 out / 0.2s = 200 tok/s -> MUST be excluded from TPS & peak!
+          {
+            stepIndices: [2],
+            chatModel: {
+              model: 'model_placeholder_m535',
+              streamingDuration: '0.2s',
+              timeToFirstToken: '4.0s',
+              usage: { responseId: 'r2', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', inputTokens: 500, cacheReadTokens: 50000, cacheWriteTokens: 0, outputTokens: 40 },
+            },
+          },
+          // Qualified sample #2: 600 out / 3.0s = 200.0 tok/s, TTFT = 3.0s
+          {
+            stepIndices: [3],
+            chatModel: {
+              model: 'model_placeholder_m535',
+              streamingDuration: '3.0s',
+              timeToFirstToken: '3.0s',
+              chatStartMetadata: { contextWindowMetadata: { maxContextTokens: 512000, estimatedTokensUsed: 65000 } },
+              usage: { responseId: 'r3', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', inputTokens: 5000, cacheReadTokens: 60000, cacheWriteTokens: 0, outputTokens: 600 },
+            },
+          },
+        ];
+      },
+    };
+
+    const panel = await createPanelServer({ paths, lsClient: fakeLs });
+    const { port } = await panel.listen(0);
+    try {
+      const res = await httpRaw({ port, path: `/api/metrics?conversationId=${cid}` });
+      assert.equal(res.status, 200);
+      // Latest qualified decode: 600 / 3.0s = 200.0 tok/s
+      assert.equal(res.json.speed.tokensPerSec, 200);
+      // Token-weighted session decode across qualified samples only: (300 + 600) / (2.0 + 3.0) = 180.0 tok/s
+      assert.equal(res.json.speed.sessionTokensPerSec, 180);
+      // E2E speed across qualified samples: (300 + 600) / ((1+2) + (3+3)) = 900 / 9 = 100.0 tok/s
+      assert.equal(res.json.speed.e2eTokensPerSec, 100);
+      // Peak decode: 200.0 tok/s
+      assert.equal(res.json.speed.peakTokensPerSec, 200);
+      // TTFT P50 across all 3 samples [1.0, 3.0, 4.0] = 3.0s, latest = 3.0s
+      assert.equal(res.json.speed.ttftSeconds, 3);
+      assert.equal(res.json.speed.latestTtftSeconds, 3);
+      // Cache & tokens include ALL 3 requests (quarantine preserves usage!)
+      assert.equal(res.json.cache.readTokens, 150000);
+      assert.equal(res.json.cache.uncachedTokens, 15500);
+      assert.equal(res.json.cache.outputTokens, 940);
+      assert.deepEqual(res.json.speed.recentTps, [150, 200]);
+    } finally {
+      await panel.close();
+    }
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

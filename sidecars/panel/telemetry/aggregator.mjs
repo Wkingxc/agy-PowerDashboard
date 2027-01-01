@@ -9,6 +9,7 @@ import {
   buildSessionsPayload,
 } from '../../../shared/api-contract.mjs';
 import { buildContextComposition } from './ledger-reader.mjs';
+import { classifyRates, median as medianRate, RATE_VERSION } from './rate-quality.mjs';
 
 const DAY_MS = 86400 * 1000;
 
@@ -130,53 +131,321 @@ function parseProtoSeconds(val) {
   return null;
 }
 
-function medianOf(values) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+function parseTokenInt(value) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
-function summarizeLiveTrajectorySteps(steps = [], modelAliases = null) {
-  if (!Array.isArray(steps) || !steps.length) return null;
+function resolveModelDisplayName(raw, modelAliases) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return modelAliases?.get(trimmed.toLowerCase()) || trimmed;
+}
+
+// Exact port of agy-context-dashboard's trajectoryMetrics() generatorMetadata + rate-quality (RATE_VERSION=4).
+// Uses GetCascadeTrajectoryGeneratorMetadata (chatModel.streamingDuration & chatModel.timeToFirstToken)
+// as the primary authoritative source for decode TPS, session decode, E2E speed, TTFT P50/Last, Peak decode,
+// and settled context window usage; falls back to step metadata only when generatorMetadata is unavailable.
+function summarizeLiveTrajectory(generators = [], steps = [], modelAliases = null) {
+  const hasGenUsage = Array.isArray(generators) && generators.some((g) => g?.chatModel?.usage);
+  const safeSteps = Array.isArray(steps) ? steps : [];
+  if (!hasGenUsage && !safeSteps.length) return null;
+
+  let rounds = 0;
+  let compactions = 0;
+  const compactionSteps = new Set();
+  for (let i = 0; i < safeSteps.length; i++) {
+    const type = String(safeSteps[i]?.type || '').toUpperCase();
+    if (type.includes('USER_INPUT')) rounds += 1;
+    if (type.includes('COMPACT') || type.includes('CHECKPOINT')) {
+      compactions += 1;
+      compactionSteps.add(i);
+    }
+  }
+
+  // Primary path: authoritative GetCascadeTrajectoryGeneratorMetadata + rate-quality.mjs (RATE_VERSION=4)
+  if (hasGenUsage) {
+    const ids = new Map();
+    const samples = [];
+    const contextTrend = [];
+    let totalUncached = 0;
+    let totalCached = 0;
+    let totalCacheWrite = 0;
+    let totalInput = 0;
+    let totalOutput = 0;
+    let bloatCount = 0;
+    let prevCtxUsed = 0;
+    let lastChat = null;
+    let lastSettledContext = null;
+    let lastModel = null;
+
+    for (let index = 0; index < generators.length; index++) {
+      const generator = generators[index];
+      const chat = generator?.chatModel;
+      if (!chat) continue;
+      lastChat = chat;
+
+      const cwm = chat.chatStartMetadata?.contextWindowMetadata;
+      const cwmMax = parseTokenInt(cwm?.maxContextTokens);
+      const cwmEst = parseTokenInt(cwm?.estimatedTokensUsed);
+
+      const rawModel = chat.modelDisplayName || chat.responseModel || String(chat.model || chat.usage?.model || '');
+      const formattedModel = resolveModelDisplayName(rawModel, modelAliases);
+      if (formattedModel) lastModel = formattedModel;
+
+      if (!chat.usage) continue;
+      const usage = chat.usage;
+
+      // Exact deduplication key from original metrics.mjs (responseId / messageId / index)
+      const id = usage.responseId
+        ? `response:${usage.apiProvider || ''}:${usage.responseId}`
+        : usage.messageId
+          ? `message:${usage.messageId}`
+          : `index:${index}`;
+      const duration = parseProtoSeconds(chat.streamingDuration);
+      const ttft = parseProtoSeconds(chat.timeToFirstToken);
+      const signature = JSON.stringify([
+        usage.outputTokens,
+        usage.responseOutputTokens,
+        usage.thinkingOutputTokens,
+        duration,
+        ttft,
+        chat.responseModel,
+        chat.model,
+        usage.model,
+      ]);
+      if (ids.has(id)) {
+        const previous = ids.get(id);
+        if (previous.signature !== signature && !previous.sample.reasons.includes('duplicate-scope')) {
+          previous.sample.reasons.push('duplicate-scope');
+        }
+        continue;
+      }
+
+      const input = parseTokenInt(usage.inputTokens);
+      const read = usage.cacheReadTokens === undefined && input !== null ? 0 : parseTokenInt(usage.cacheReadTokens);
+      const write = usage.cacheWriteTokens === undefined && input !== null ? 0 : parseTokenInt(usage.cacheWriteTokens);
+      const output = parseTokenInt(usage.outputTokens);
+      const visible = parseTokenInt(usage.responseOutputTokens);
+      const thinking = parseTokenInt(usage.thinkingOutputTokens);
+      const responseTokens = visible ?? (output !== null && thinking !== null ? Math.max(0, output - thinking) : output);
+      const combinedOutput = visible !== null && thinking !== null ? parseTokenInt(thinking + visible) : null;
+
+      // Antigravity chatModel.streamingDuration spans thinking and visible output together,
+      // so pair it with total outputTokens (thinking + response).
+      const streamTokens = output ?? combinedOutput ?? visible;
+
+      const reqUncached = input ?? 0;
+      const reqRead = read ?? 0;
+      const reqWrite = write ?? 0;
+      const reqInput = reqUncached + reqRead + reqWrite;
+      const reqOutput = output ?? 0;
+
+      totalUncached += reqUncached;
+      totalCached += reqRead;
+      totalCacheWrite += reqWrite;
+      totalInput += reqInput;
+      totalOutput += reqOutput;
+
+      const settledCtx = reqInput > 0 ? reqInput + reqOutput : null;
+      if (cwmMax > 0 && settledCtx !== null) {
+        lastSettledContext = { usedTokens: settledCtx, maxTokens: cwmMax, cwmEst, model: formattedModel };
+      } else if (settledCtx !== null) {
+        lastSettledContext = {
+          usedTokens: settledCtx,
+          maxTokens: lastSettledContext?.maxTokens || inferModelContextLimit(formattedModel || lastModel),
+          cwmEst,
+          model: formattedModel,
+        };
+      }
+
+      if (reqInput > 0) {
+        const curUsed = settledCtx ?? reqInput;
+        if (reqUncached >= 20000 && prevCtxUsed > 0 && curUsed - prevCtxUsed >= 20000) {
+          bloatCount += 1;
+        }
+        const gStepIndices = Array.isArray(generator.stepIndices) ? generator.stepIndices : [];
+        const hasCompactionStep = gStepIndices.some((si) => compactionSteps.has(si));
+        const dropped = prevCtxUsed > 0 && curUsed < prevCtxUsed * 0.72;
+        contextTrend.push({ tokens: reqInput, compaction: hasCompactionStep || dropped });
+        prevCtxUsed = curUsed;
+      }
+
+      const reasons = [];
+      if (
+        ['outputTokens', 'responseOutputTokens', 'thinkingOutputTokens'].some(
+          (k) => usage[k] !== undefined && parseTokenInt(usage[k]) === null,
+        )
+        || (output !== null && (
+          (visible !== null && visible > output)
+          || (thinking !== null && thinking > output)
+          || (visible !== null && thinking !== null && visible + thinking > output)
+        ))
+      ) {
+        reasons.push('token-scope');
+      }
+
+      const attempts = (Array.isArray(chat.retryInfos) ? chat.retryInfos : []).filter((info) => info?.usage);
+      if (
+        attempts.length > 1
+        && attempts.some((info) => ['outputTokens', 'responseOutputTokens', 'thinkingOutputTokens'].some(
+          (k) => parseTokenInt(info.usage[k]) !== parseTokenInt(usage[k]),
+        ))
+      ) {
+        reasons.push('retry-scope');
+      }
+
+      const planners = (Array.isArray(generator.stepIndices) ? generator.stepIndices : [])
+        .map((si) => (Number.isInteger(si) && si >= 0 ? safeSteps[si] : null))
+        .filter((step) => /PLANNER_RESPONSE/.test(String(step?.type || '')));
+      const toolOnly = planners.length > 0 && planners.every(
+        (step) => step.plannerResponse?.toolCalls?.length > 0 && !String(step.plannerResponse?.response || '').trim(),
+      );
+
+      const basis = output !== null || combinedOutput !== null ? 'all-output' : (visible !== null ? 'response' : 'all-output');
+      const sample = {
+        outputTokens: streamTokens,
+        responseTokens,
+        duration,
+        ttft,
+        reasons,
+        toolOnly,
+        tps: streamTokens !== null && duration > 0 ? streamTokens / duration : null,
+        model: formattedModel,
+        basis,
+        profile: JSON.stringify([
+          usage.apiProvider || '',
+          chat.responseModel || usage.model || chat.model || chat.modelDisplayName || '',
+          basis,
+        ]),
+      };
+      samples.push(sample);
+      ids.set(id, { signature, sample });
+    }
+
+    classifyRates(samples);
+
+    let streamingSeconds = 0;
+    let sampledTokens = 0;
+    let e2eTokens = 0;
+    let e2eSeconds = 0;
+    let peakTps = null;
+    let latest = null;
+    let lastQualified = null;
+    const recentTps = [];
+    const ttftValues = [];
+
+    for (const s of samples) {
+      latest = s;
+      if (typeof s.ttft === 'number' && Number.isFinite(s.ttft)) ttftValues.push(s.ttft);
+      if (s.status === 'ok') {
+        lastQualified = s;
+        streamingSeconds += s.duration;
+        sampledTokens += s.outputTokens;
+        if (typeof s.ttft === 'number' && Number.isFinite(s.ttft) && s.ttft + s.duration > 0) {
+          e2eTokens += s.outputTokens;
+          e2eSeconds += s.ttft + s.duration;
+        }
+        if (typeof s.tps === 'number' && Number.isFinite(s.tps)) {
+          if (peakTps === null || s.tps > peakTps) peakTps = s.tps;
+          if (recentTps.length === 16) recentTps.shift();
+          recentTps.push(Math.round(s.tps * 10) / 10);
+        }
+      }
+    }
+
+    const sessionTps = streamingSeconds > 0 ? Math.round((sampledTokens / streamingSeconds) * 10) / 10 : null;
+    const latestOkTps = latest?.status === 'ok' && Number.isFinite(latest.tps)
+      ? Math.round(latest.tps * 10) / 10
+      : null;
+    const prevQualifiedTps = lastQualified && Number.isFinite(lastQualified.tps)
+      ? Math.round(lastQualified.tps * 10) / 10
+      : null;
+    // Match original inline-widget.cjs:3079 strip rate selection:
+    // latest qualified decode speed when latest is ok, otherwise session decode average (or last qualified).
+    const displayTps = latestOkTps ?? sessionTps ?? prevQualifiedTps;
+    const e2eTps = e2eSeconds > 0 ? Math.round((e2eTokens / e2eSeconds) * 10) / 10 : null;
+    const peakRounded = peakTps !== null ? Math.round(peakTps * 10) / 10 : null;
+    const ttftP50 = medianRate(ttftValues);
+    const latestTtft = typeof latest?.ttft === 'number' && Number.isFinite(latest.ttft) ? latest.ttft : null;
+
+    // Context window resolution matching original metrics.mjs:740-765
+    const lastCwm = lastChat?.chatStartMetadata?.contextWindowMetadata;
+    const lastMax = parseTokenInt(lastCwm?.maxContextTokens);
+    const lastEst = parseTokenInt(lastCwm?.estimatedTokensUsed);
+    const maxTokens = lastMax || lastSettledContext?.maxTokens || inferModelContextLimit(lastModel);
+    let usedTokens = lastSettledContext?.usedTokens ?? lastEst ?? 0;
+    if (lastMax > 0 && lastEst !== null && lastSettledContext && lastSettledContext.cwmEst !== null && lastEst > lastSettledContext.cwmEst) {
+      usedTokens = lastSettledContext.usedTokens + (lastEst - lastSettledContext.cwmEst);
+    }
+    const composition = buildContextComposition(safeSteps, maxTokens);
+    if (!usedTokens && composition.usedTokens) usedTokens = composition.usedTokens;
+    const percent = maxTokens > 0 ? Math.min(100, Math.round((usedTokens / maxTokens) * 1000) / 10) : 0;
+    const totalTokens = totalInput + totalOutput;
+
+    return {
+      model: lastModel,
+      rateVersion: RATE_VERSION,
+      latestRateStatus: latest?.status ?? 'missing',
+      requests: ids.size,
+      tps: displayTps,
+      latestTps: latestOkTps,
+      sessionTps,
+      e2eTps,
+      peakTps: peakRounded,
+      recentTps,
+      ttftSeconds: ttftP50 ?? latestTtft,
+      latestTtftSeconds: latestTtft,
+      outputTokens: totalOutput,
+      inputTokens: totalInput,
+      uncachedTokens: totalUncached,
+      cachedTokens: totalCached,
+      cacheWriteTokens: totalCacheWrite,
+      totalTokens,
+      hitRate: totalInput > 0 ? totalCached / totalInput : null,
+      rounds,
+      steps: safeSteps.length,
+      compactions,
+      bloatCount,
+      contextTrend: contextTrend.slice(-60),
+      context: {
+        usedTokens,
+        maxTokens,
+        percent,
+        rounds,
+        steps: safeSteps.length,
+        segments: composition.segments,
+      },
+    };
+  }
+
+  // Secondary fallback (when generatorMetadata endpoint is unavailable, e.g. minimal mock tests)
   let model = null;
   let totalUncached = 0;
   let totalInput = 0;
   let totalCached = 0;
   let totalCacheWrite = 0;
   let totalOutput = 0;
-  let rounds = 0;
   let requests = 0;
-  let compactions = 0;
   let bloatCount = 0;
   let latestContextUsed = 0;
   let latestMaxTokens = 0;
-  let latestTps = null;
-  let peakTps = null;
-  let totalMeasuredOut = 0;
-  let totalMeasuredSec = 0;
-  let totalE2eSec = 0;
-  let latestTtftSec = null;
-  const ttftSamples = [];
-  const recentTps = [];
+  const fallbackSamples = [];
   const contextTrend = [];
   let pendingCompactionMark = false;
 
-  for (const step of steps) {
+  for (const step of safeSteps) {
     if (!step || typeof step !== 'object') continue;
     const type = String(step.type || '').toUpperCase();
-    if (type.includes('USER_INPUT')) rounds += 1;
-    if (type.includes('COMPACT') || type.includes('CHECKPOINT')) {
-      compactions += 1;
-      pendingCompactionMark = true;
-    }
+    if (type.includes('COMPACT') || type.includes('CHECKPOINT')) pendingCompactionMark = true;
 
     const meta = step.metadata || {};
     const usage = meta.modelUsage || meta.usage || null;
     const rawModel = usage?.model || meta.requestedModel?.model || meta.model || null;
     if (typeof rawModel === 'string' && rawModel.trim()) {
-      const key = rawModel.trim().toLowerCase();
-      model = modelAliases?.get(key) || rawModel.trim();
+      model = resolveModelDisplayName(rawModel, modelAliases);
     }
     const ctxMeta = meta.contextWindow || meta.contextUsage || step.contextWindow || null;
     const reportedMax = Number(ctxMeta?.maxTokens ?? ctxMeta?.limitTokens ?? meta.maxContextTokens);
@@ -197,71 +466,84 @@ function summarizeLiveTrajectorySteps(steps = [], modelAliases = null) {
         totalOutput += out;
         const prevCtx = latestContextUsed;
         latestContextUsed = reqInput + out;
-        if (uncached >= 20000 && prevCtx > 0 && latestContextUsed - prevCtx >= 20000) {
-          bloatCount += 1;
-        }
+        if (uncached >= 20000 && prevCtx > 0 && latestContextUsed - prevCtx >= 20000) bloatCount += 1;
         const dropped = prevCtx > 0 && latestContextUsed < prevCtx * 0.72;
-        contextTrend.push({
-          tokens: reqInput,
-          compaction: pendingCompactionMark || dropped,
-        });
+        contextTrend.push({ tokens: reqInput, compaction: pendingCompactionMark || dropped });
         pendingCompactionMark = false;
       }
       const ttft = parseProtoSeconds(meta.timeToFirstToken ?? usage.timeToFirstToken);
-      if (ttft !== null && ttft > 0) {
-        latestTtftSec = ttft;
-        ttftSamples.push(ttft);
-      }
-
-      let durSec = parseProtoSeconds(meta.generationDuration ?? meta.duration ?? usage.duration);
-      if (durSec === null) {
-        const ms = parseIsoDurationMs(meta.createdAt || step.createdAt, meta.completedAt || step.completedAt);
-        if (ms !== null) durSec = Math.max(0.05, (ms / 1000) - (ttft || 0));
-      }
-      if (durSec !== null && durSec >= 0.2 && out >= 8) {
-        const rate = out / durSec;
-        if (Number.isFinite(rate) && rate > 0 && rate < 5000) {
-          const rounded = Math.round(rate * 10) / 10;
-          latestTps = rounded;
-          if (peakTps === null || rounded > peakTps) peakTps = rounded;
-          recentTps.push(rounded);
-          totalMeasuredOut += out;
-          totalMeasuredSec += durSec;
-          totalE2eSec += durSec + (ttft || 0);
-        }
+      const durSec = parseProtoSeconds(meta.streamingDuration ?? meta.generationDuration ?? meta.duration ?? usage.duration);
+      if (durSec !== null && durSec > 0 && out > 0) {
+        fallbackSamples.push({
+          outputTokens: out,
+          responseTokens: out,
+          duration: durSec,
+          ttft,
+          reasons: [],
+          toolOnly: false,
+          tps: out / durSec,
+          model: model || '',
+          basis: 'all-output',
+          profile: model || 'default',
+        });
       }
     }
   }
 
   if (!latestContextUsed && !totalOutput && !rounds) return null;
+  classifyRates(fallbackSamples);
+  let streamingSec = 0;
+  let sampledTok = 0;
+  let e2eTok = 0;
+  let e2eSec = 0;
+  let peakTps = null;
+  const recentTps = [];
+  const ttfts = [];
+  let latest = null;
+  for (const s of fallbackSamples) {
+    latest = s;
+    if (typeof s.ttft === 'number' && Number.isFinite(s.ttft)) ttfts.push(s.ttft);
+    if (s.status === 'ok') {
+      streamingSec += s.duration;
+      sampledTok += s.outputTokens;
+      if (typeof s.ttft === 'number' && Number.isFinite(s.ttft) && s.ttft + s.duration > 0) {
+        e2eTok += s.outputTokens;
+        e2eSec += s.ttft + s.duration;
+      }
+      if (peakTps === null || s.tps > peakTps) peakTps = s.tps;
+      if (recentTps.length === 16) recentTps.shift();
+      recentTps.push(Math.round(s.tps * 10) / 10);
+    }
+  }
+  const sessionTps = streamingSec > 0 ? Math.round((sampledTok / streamingSec) * 10) / 10 : null;
+  const latestOkTps = latest?.status === 'ok' ? Math.round(latest.tps * 10) / 10 : null;
   const maxTokens = latestMaxTokens > 0 ? latestMaxTokens : inferModelContextLimit(model);
-  const composition = buildContextComposition(steps, maxTokens);
+  const composition = buildContextComposition(safeSteps, maxTokens);
   const usedTokens = latestContextUsed || composition.usedTokens || 0;
   const percent = maxTokens > 0 ? Math.min(100, Math.round((usedTokens / maxTokens) * 1000) / 10) : 0;
-  const sessionTps = totalMeasuredSec > 0 ? Math.round((totalMeasuredOut / totalMeasuredSec) * 10) / 10 : latestTps;
-  const e2eTps = totalE2eSec > 0 ? Math.round((totalMeasuredOut / totalE2eSec) * 10) / 10 : null;
-  const ttftP50 = medianOf(ttftSamples);
-  const totalTokens = totalInput + totalOutput;
 
   return {
     model,
+    rateVersion: RATE_VERSION,
+    latestRateStatus: latest?.status ?? 'missing',
     requests,
-    tps: latestTps ?? sessionTps,
+    tps: latestOkTps ?? sessionTps,
+    latestTps: latestOkTps,
     sessionTps,
-    e2eTps,
-    peakTps,
-    recentTps: recentTps.slice(-24),
-    ttftSeconds: ttftP50 ?? latestTtftSec,
-    latestTtftSeconds: latestTtftSec,
+    e2eTps: e2eSec > 0 ? Math.round((e2eTok / e2eSec) * 10) / 10 : null,
+    peakTps: peakTps !== null ? Math.round(peakTps * 10) / 10 : null,
+    recentTps,
+    ttftSeconds: medianRate(ttfts) ?? (typeof latest?.ttft === 'number' ? latest.ttft : null),
+    latestTtftSeconds: typeof latest?.ttft === 'number' ? latest.ttft : null,
     outputTokens: totalOutput,
     inputTokens: totalInput,
     uncachedTokens: totalUncached,
     cachedTokens: totalCached,
     cacheWriteTokens: totalCacheWrite,
-    totalTokens,
+    totalTokens: totalInput + totalOutput,
     hitRate: totalInput > 0 ? totalCached / totalInput : null,
     rounds,
-    steps: steps.length,
+    steps: safeSteps.length,
     compactions,
     bloatCount,
     contextTrend: contextTrend.slice(-60),
@@ -270,7 +552,7 @@ function summarizeLiveTrajectorySteps(steps = [], modelAliases = null) {
       maxTokens,
       percent,
       rounds,
-      steps: steps.length,
+      steps: safeSteps.length,
       segments: composition.segments,
     },
   };
@@ -330,16 +612,44 @@ export class TelemetryAggregator {
   }
 
   async _getLiveConversationMetrics(conversationId) {
-    if (!conversationId || typeof this.lsClient?.getCascadeTrajectorySteps !== 'function') return null;
+    if (!conversationId) return null;
+    const hasGenFn = typeof this.lsClient?.getAllCascadeTrajectoryGeneratorMetadata === 'function'
+      || typeof this.lsClient?.getCascadeTrajectoryGeneratorMetadata === 'function';
+    const hasStepsFn = typeof this.lsClient?.getCascadeTrajectorySteps === 'function';
+    if (!hasGenFn && !hasStepsFn) return null;
+
     const key = String(conversationId).toLowerCase();
     const cached = this._liveTrajectoryCache.get(key);
     if (cached && this.now() - cached.at < 2000) {
       return cached.value;
     }
     try {
-      const res = await this.lsClient.getCascadeTrajectorySteps(key, { startIndex: 0, endIndex: 1000 });
-      const steps = Array.isArray(res?.steps) ? res.steps : [];
-      const value = summarizeLiveTrajectorySteps(steps, this.lsClient?.modelAliases || null);
+      const fetchGenerators = async () => {
+        if (typeof this.lsClient?.getAllCascadeTrajectoryGeneratorMetadata === 'function') {
+          return await this.lsClient.getAllCascadeTrajectoryGeneratorMetadata(key);
+        }
+        if (typeof this.lsClient?.getCascadeTrajectoryGeneratorMetadata === 'function') {
+          const page = await this.lsClient.getCascadeTrajectoryGeneratorMetadata(key, { generatorMetadataOffset: 0 });
+          return Array.isArray(page?.generatorMetadata)
+            ? page.generatorMetadata
+            : (Array.isArray(page?.generatorMetadatas) ? page.generatorMetadatas : []);
+        }
+        return [];
+      };
+      const fetchSteps = async () => {
+        if (typeof this.lsClient?.getAllCascadeTrajectorySteps === 'function') {
+          return await this.lsClient.getAllCascadeTrajectorySteps(key);
+        }
+        if (!hasStepsFn) return [];
+        const res = await this.lsClient.getCascadeTrajectorySteps(key, { startIndex: 0, endIndex: 1000 });
+        return Array.isArray(res?.steps) ? res.steps : [];
+      };
+
+      const [generators, steps] = await Promise.all([
+        fetchGenerators().catch(() => []),
+        fetchSteps().catch(() => []),
+      ]);
+      const value = summarizeLiveTrajectory(generators, steps, this.lsClient?.modelAliases || null);
       this._liveTrajectoryCache.set(key, { at: this.now(), value });
       if (this._liveTrajectoryCache.size > 16) {
         const oldest = this._liveTrajectoryCache.keys().next().value;
