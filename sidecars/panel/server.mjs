@@ -122,6 +122,30 @@ async function readJsonBody(req, maxBytes = MAX_JSON_BODY) {
   }
 }
 
+function isAllowedLocalOrigin(origin) {
+  if (typeof origin !== 'string' || !origin) return false;
+  if (origin === 'null') return true;
+  if (/^(?:vscode-file|vscode-webview|app|file|plugin|antigravity):\/\//i.test(origin)) return true;
+  try {
+    const u = new URL(origin);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && isLoopbackHost(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function corsHeadersFor(req) {
+  const origin = req?.headers?.origin;
+  if (!isAllowedLocalOrigin(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    Vary: 'Origin',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, X-Sidecar-Token',
+    'Access-Control-Max-Age': '600',
+  };
+}
+
 function applySecurityHeaders(res, extraHeaders = {}) {
   res.setHeader('Content-Security-Policy', CSP_HEADER);
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -338,6 +362,17 @@ export async function createPanelServer({
       const url = new URL(req.url || '/', `http://${LOOPBACK_HOST}`);
       const pathname = url.pathname;
       const method = (req.method || 'GET').toUpperCase();
+      const cors = corsHeadersFor(req);
+      for (const [k, v] of Object.entries(cors)) {
+        res.setHeader(k, v);
+      }
+
+      if (method === 'OPTIONS') {
+        applySecurityHeaders(res);
+        res.statusCode = 204;
+        res.end();
+        return;
+      }
 
       if (method === 'GET' && pathname === '/healthz') {
         return sendJson(res, 200, { ok: true, pluginId: PLUGIN_ID, version: PLUGIN_VERSION });
@@ -675,8 +710,10 @@ export async function createPanelServer({
     },
     async close() {
       await Promise.allSettled([
+        Promise.resolve(aggregator?.stopBackgroundSync?.()),
+        Promise.resolve(aggregator?.ledgerWriter?.flush?.()),
         Promise.resolve(dubias?.dispose?.()),
-        Promise.resolve(updService?.dispose?.()),
+        Promise.resolve(updService?.stopScheduler?.()),
         Promise.resolve(cdpBridge?.stop?.()),
       ]);
       await new Promise((resolveClose) => server.close(() => resolveClose()));

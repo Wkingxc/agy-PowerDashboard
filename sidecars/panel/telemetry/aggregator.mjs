@@ -10,6 +10,7 @@ import {
   buildSessionsPayload,
 } from '../../../shared/api-contract.mjs';
 import { buildContextComposition } from './ledger-reader.mjs';
+import { LedgerWriter } from './ledger-writer.mjs';
 import { classifyRates, median as medianRate, RATE_VERSION } from './rate-quality.mjs';
 
 const DAY_MS = 86400 * 1000;
@@ -834,9 +835,10 @@ function choosePrimaryQuotaGroup(groups, activeModel) {
 }
 
 export class TelemetryAggregator {
-  constructor({ lsClient, ledgerReader, preferencesStore = null, now = Date.now } = {}) {
+  constructor({ lsClient, ledgerReader, ledgerWriter = null, preferencesStore = null, now = Date.now } = {}) {
     this.lsClient = lsClient;
     this.ledgerReader = ledgerReader;
+    this.ledgerWriter = ledgerWriter || (ledgerReader?.dataDir ? new LedgerWriter({ dataDir: ledgerReader.dataDir }) : null);
     this.preferencesStore = preferencesStore;
     this.now = now;
 
@@ -844,6 +846,157 @@ export class TelemetryAggregator {
     this._lastQuotaGroups = [];
     this._lastQuotaAt = 0;
     this._liveTrajectoryCache = new Map();
+    this._syncedConvSignatures = new Map();
+    this._syncPromise = null;
+    this._lastSyncAt = 0;
+    this._startupSyncTimer = null;
+    this._syncTimer = null;
+  }
+
+  async _fetchGeneratorsAndSteps(conversationId) {
+    const key = String(conversationId).toLowerCase();
+    const hasStepsFn = typeof this.lsClient?.getCascadeTrajectorySteps === 'function';
+    const fetchGenerators = async () => {
+      if (typeof this.lsClient?.getAllCascadeTrajectoryGeneratorMetadata === 'function') {
+        return await this.lsClient.getAllCascadeTrajectoryGeneratorMetadata(key);
+      }
+      if (typeof this.lsClient?.getCascadeTrajectoryGeneratorMetadata === 'function') {
+        const page = await this.lsClient.getCascadeTrajectoryGeneratorMetadata(key, { generatorMetadataOffset: 0 });
+        return Array.isArray(page?.generatorMetadata)
+          ? page.generatorMetadata
+          : (Array.isArray(page?.generatorMetadatas) ? page.generatorMetadatas : []);
+      }
+      return [];
+    };
+    const fetchSteps = async () => {
+      if (typeof this.lsClient?.getAllCascadeTrajectorySteps === 'function') {
+        return await this.lsClient.getAllCascadeTrajectorySteps(key);
+      }
+      if (!hasStepsFn) return [];
+      const res = await this.lsClient.getCascadeTrajectorySteps(key, { startIndex: 0, endIndex: 1000 });
+      return Array.isArray(res?.steps) ? res.steps : [];
+    };
+    return Promise.all([
+      fetchGenerators().catch(() => []),
+      fetchSteps().catch(() => []),
+    ]);
+  }
+
+  async _ensureUserIdentity() {
+    if (this._lastUserStatus?.identity) return this._lastUserStatus.identity;
+    if (typeof this.lsClient?.getUserStatus !== 'function') return null;
+    try {
+      const status = await this.lsClient.getUserStatus();
+      if (status) this._lastUserStatus = status;
+      return status?.identity || null;
+    } catch {
+      return null;
+    }
+  }
+
+  async syncRecentConversations({ maxConversations = 8, lookbackDays = 7, force = false } = {}) {
+    if (!this.ledgerWriter) return { synced: 0 };
+    if (this._syncPromise) return this._syncPromise;
+    if (!force && this._lastSyncAt > 0 && this.now() - this._lastSyncAt < 10_000) {
+      return { synced: 0, throttled: true };
+    }
+
+    const hasGenFn = typeof this.lsClient?.getAllCascadeTrajectoryGeneratorMetadata === 'function'
+      || typeof this.lsClient?.getCascadeTrajectoryGeneratorMetadata === 'function';
+    if (!hasGenFn) return { synced: 0 };
+
+    this._syncPromise = (async () => {
+      let synced = 0;
+      try {
+        const liveList = await this._getLiveSessions();
+        if (!liveList.length) return { synced: 0 };
+        const accountHash = await this._ensureUserIdentity();
+        const cutoffMs = this.now() - lookbackDays * DAY_MS;
+
+        const candidates = liveList
+          .filter((s) => {
+            if (!s.id || s.steps <= 0) return false;
+            if (/^Dubias Probe$/i.test(String(s.title || '').trim())) return false;
+            const modMs = s.lastActiveAt ? Date.parse(s.lastActiveAt) : NaN;
+            if (!s.running && Number.isFinite(modMs) && modMs < cutoffMs) return false;
+            const sig = `${s.status || ''}|${s.steps}|${s.lastActiveAt || ''}`;
+            return this._syncedConvSignatures.get(s.id) !== sig;
+          })
+          .sort((a, b) => Date.parse(b.lastActiveAt || 0) - Date.parse(a.lastActiveAt || 0))
+          .slice(0, maxConversations);
+
+        for (const s of candidates) {
+          const sig = `${s.status || ''}|${s.steps}|${s.lastActiveAt || ''}`;
+          try {
+            const [generators, steps] = await this._fetchGeneratorsAndSteps(s.id);
+            if (generators.length > 0) {
+              const summary = summarizeLiveTrajectory(generators, steps, this.lsClient?.modelAliases || null, s.status);
+              await this.ledgerWriter.persistConversation({
+                accountHash,
+                conversationId: s.id,
+                generators,
+                steps,
+                modelAliases: this.lsClient?.modelAliases || null,
+                summary,
+                title: s.title || null,
+              });
+              synced++;
+            }
+            this._syncedConvSignatures.set(s.id, sig);
+          } catch {
+            // Skip transient per-conversation RPC errors; retry on next tick.
+          }
+        }
+        this._lastSyncAt = this.now();
+        return { synced };
+      } finally {
+        this._syncPromise = null;
+      }
+    })();
+
+    return this._syncPromise;
+  }
+
+  async _syncWithBudget(budgetMs = 3500, opts = {}) {
+    const p = this.syncRecentConversations(opts).catch(() => ({ synced: 0 }));
+    let timer = null;
+    try {
+      await Promise.race([
+        p,
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, budgetMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  startBackgroundSync() {
+    this.stopBackgroundSync();
+    if (!this.ledgerWriter) return;
+    this._startupSyncTimer = setTimeout(() => {
+      this._startupSyncTimer = null;
+      void this.syncRecentConversations({ maxConversations: 15, lookbackDays: 14, force: true }).catch(() => {});
+    }, 4_000);
+    this._startupSyncTimer.unref?.();
+
+    this._syncTimer = setInterval(() => {
+      void this.syncRecentConversations({ maxConversations: 6, lookbackDays: 7, force: true }).catch(() => {});
+    }, 45_000);
+    this._syncTimer.unref?.();
+  }
+
+  stopBackgroundSync() {
+    if (this._startupSyncTimer) {
+      clearTimeout(this._startupSyncTimer);
+      this._startupSyncTimer = null;
+    }
+    if (this._syncTimer) {
+      clearInterval(this._syncTimer);
+      this._syncTimer = null;
+    }
   }
 
   async _getLiveConversationMetrics(conversationId, liveMeta = null) {
@@ -873,36 +1026,31 @@ export class TelemetryAggregator {
       }
     }
     try {
-      const fetchGenerators = async () => {
-        if (typeof this.lsClient?.getAllCascadeTrajectoryGeneratorMetadata === 'function') {
-          return await this.lsClient.getAllCascadeTrajectoryGeneratorMetadata(key);
-        }
-        if (typeof this.lsClient?.getCascadeTrajectoryGeneratorMetadata === 'function') {
-          const page = await this.lsClient.getCascadeTrajectoryGeneratorMetadata(key, { generatorMetadataOffset: 0 });
-          return Array.isArray(page?.generatorMetadata)
-            ? page.generatorMetadata
-            : (Array.isArray(page?.generatorMetadatas) ? page.generatorMetadatas : []);
-        }
-        return [];
-      };
-      const fetchSteps = async () => {
-        if (typeof this.lsClient?.getAllCascadeTrajectorySteps === 'function') {
-          return await this.lsClient.getAllCascadeTrajectorySteps(key);
-        }
-        if (!hasStepsFn) return [];
-        const res = await this.lsClient.getCascadeTrajectorySteps(key, { startIndex: 0, endIndex: 1000 });
-        return Array.isArray(res?.steps) ? res.steps : [];
-      };
-
-      const [generators, steps] = await Promise.all([
-        fetchGenerators().catch(() => []),
-        fetchSteps().catch(() => []),
-      ]);
+      const [generators, steps] = await this._fetchGeneratorsAndSteps(key);
       const value = summarizeLiveTrajectory(generators, steps, this.lsClient?.modelAliases || null, trajectoryStatus);
       this._liveTrajectoryCache.set(key, { at: this.now(), status: trajectoryStatus, metaSig, value });
       if (this._liveTrajectoryCache.size > 4) {
         const oldest = this._liveTrajectoryCache.keys().next().value;
         this._liveTrajectoryCache.delete(oldest);
+      }
+      if (this.ledgerWriter && generators.length > 0) {
+        const title = liveMeta && typeof liveMeta === 'object' ? (liveMeta.title || null) : null;
+        if (!/^Dubias Probe$/i.test(String(title || '').trim())) {
+          void this._ensureUserIdentity()
+            .then((accountHash) => this.ledgerWriter.persistConversation({
+              accountHash,
+              conversationId: key,
+              generators,
+              steps,
+              modelAliases: this.lsClient?.modelAliases || null,
+              summary: value,
+              title,
+            }))
+            .then(() => {
+              if (metaSig) this._syncedConvSignatures.set(key, metaSig);
+            })
+            .catch(() => {});
+        }
       }
       return value;
     } catch {
@@ -1111,6 +1259,7 @@ export class TelemetryAggregator {
   }
 
   async getOverview({ range = '7d', scope = 'local', from = null, to = null } = {}) {
+    await this._syncWithBudget(3500, { maxConversations: 6 });
     const prefs = await this.preferencesStore?.get().catch(() => ({})) || {};
     const [{ groups }, usageData, topActivity, sessionLookup] = await Promise.all([
       this._refreshLiveQuota(false),
@@ -1339,6 +1488,7 @@ export class TelemetryAggregator {
   }
 
   async getSessions() {
+    await this._syncWithBudget(2500, { maxConversations: 6 });
     const [liveList, historyList] = await Promise.all([
       this._getLiveSessions(),
       this.ledgerReader.readHistorySessions().catch(() => []),
@@ -1408,6 +1558,7 @@ export class TelemetryAggregator {
   }
 
   async getRequestLogs({ page = 1, pageSize = 50, model = '', project = '', q = '', anomalyOnly = false } = {}) {
+    await this._syncWithBudget(3500, { maxConversations: 6 });
     const prefs = await this.preferencesStore?.get().catch(() => ({})) || {};
     const [{ records }, sessionLookup] = await Promise.all([
       this.ledgerReader.readUsageRecords({ scope: prefs.usageScope || 'local' }),

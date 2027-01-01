@@ -30,10 +30,10 @@ function sha256(str) {
   return createHash('sha256').update(str).digest('hex');
 }
 
-function httpCall(port, { method = 'GET', path = '/', host = `127.0.0.1:${port}`, body = null } = {}) {
+function httpCall(port, { method = 'GET', path = '/', host = `127.0.0.1:${port}`, headers: extraHeaders = null, body = null } = {}) {
   return new Promise((resolve, reject) => {
     const payload = body !== null ? (typeof body === 'string' ? body : JSON.stringify(body)) : null;
-    const headers = { Host: host };
+    const headers = { Host: host, ...(extraHeaders || {}) };
     if (payload !== null) {
       headers['Content-Type'] = 'application/json';
       headers['Content-Length'] = Buffer.byteLength(payload);
@@ -530,12 +530,24 @@ test('UpdateService: plugin.json 24h check, dismiss-on-focus red dot, and 1-clic
   });
   const { port } = await panel.listen(0);
   try {
-    // 1. First automatic check reads plugin.json -> finds v1.2.0, hasUpdate=true, showBadge=true
+    // 1. First automatic check reads plugin.json -> finds v1.2.0, hasUpdate=true, showBadge=true, checking=false
     const st1 = await upd.check({ force: false });
     assert.equal(manifestFetchCount, 1);
+    assert.equal(st1.checking, false);
+    assert.equal(st1.status, 'available');
     assert.equal(st1.hasUpdate, true);
     assert.equal(st1.showBadge, true);
     assert.equal(st1.latestVersion, '1.2.0');
+
+    // 1b. CORS preflight OPTIONS /api/integration from Antigravity renderer origin returns 204
+    const optRes = await httpCall(port, {
+      method: 'OPTIONS',
+      path: API_ROUTES.INTEGRATION,
+      headers: { Origin: 'vscode-file://vscode-app' },
+    });
+    assert.equal(optRes.status, 204);
+    assert.equal(optRes.headers['access-control-allow-origin'], 'vscode-file://vscode-app');
+    assert.ok(String(optRes.headers['access-control-allow-methods'] || '').includes('POST'));
 
     // 2. Second non-forced check within 24h is skipped
     clock += 12 * 3600 * 1000;
@@ -607,6 +619,88 @@ test('UpdateService: plugin.json 24h check, dismiss-on-focus red dot, and 1-clic
     const stAfter = await updPostRestart.getStatus();
     assert.equal(stAfter.needsRestart, false);
     assert.equal(stAfter.hasUpdate, false);
+  } finally {
+    await panel.close();
+    await rm(tmp.root, { recursive: true, force: true });
+  }
+});
+
+test('LedgerWriter + TelemetryAggregator: persists live LS trajectory requests into usage-v1 & history-v1', async () => {
+  const tmp = await createTempEnv();
+  const convId = '11223344-5566-4777-8888-99aabbccddee';
+  const accountHash = 'de531367c27d60a510f748d894006de1f4e2308e5d4b1933bbbf75c102909234';
+  const reqIso = new Date().toISOString();
+
+  const mockLs = {
+    ...createMockLsClient(),
+    modelAliases: new Map([['model_placeholder_m535', 'Gemini Neon (XHigh)']]),
+    async getUserStatus() {
+      return { identity: accountHash, accountLabel: 't***@example.com', credits: null, modelAliases: this.modelAliases };
+    },
+    async getAllCascadeTrajectories() {
+      return {
+        trajectorySummaries: {
+          [convId]: {
+            summary: 'Live Sync Test Session',
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            stepCount: 4,
+            lastModifiedTime: reqIso,
+          },
+        },
+      };
+    },
+    async getAllCascadeTrajectoryGeneratorMetadata() {
+      return [
+        {
+          stepIndices: [1],
+          chatModel: {
+            model: 'MODEL_PLACEHOLDER_M535',
+            streamingDuration: '2.5s',
+            timeToFirstToken: '1.2s',
+            chatStartMetadata: { createdAt: reqIso, contextWindowMetadata: { maxContextTokens: 512000 } },
+            usage: {
+              apiProvider: 'google',
+              responseId: 'resp-live-001',
+              inputTokens: 4200,
+              cacheReadTokens: 38000,
+              cacheWriteTokens: 0,
+              outputTokens: 640,
+              responseOutputTokens: 240,
+              thinkingOutputTokens: 400,
+            },
+          },
+        },
+      ];
+    },
+    async getAllCascadeTrajectorySteps() {
+      return [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: reqIso } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: reqIso }, plannerResponse: { response: 'Done' } },
+      ];
+    },
+  };
+
+  const panel = await createPanelServer({ paths: tmp.paths, legacyOptions: tmp.legacyOptions, lsClient: mockLs });
+  const { port } = await panel.listen(0);
+  try {
+    const logs = await httpCall(port, { path: API_ROUTES.REQUEST_LOGS });
+    assert.equal(logs.status, 200);
+    assert.equal(logs.json.total, 1, 'live LS request must be persisted and returned in /api/request-logs');
+    assert.equal(logs.json.rows[0].model, 'Gemini Neon (XHigh)');
+    assert.equal(logs.json.rows[0].project, 'Live Sync Test Session');
+    assert.equal(logs.json.rows[0].uncachedTokens, 4200);
+    assert.equal(logs.json.rows[0].cachedTokens, 38000);
+    assert.equal(logs.json.rows[0].outputTokens, 640);
+
+    const ov = await httpCall(port, { path: `${API_ROUTES.OVERVIEW}?range=24h` });
+    assert.equal(ov.status, 200);
+    assert.equal(ov.json.totals.requests, 1);
+    assert.equal(ov.json.totals.outputTokens, 640);
+
+    const sess = await httpCall(port, { path: API_ROUTES.SESSIONS });
+    assert.equal(sess.status, 200);
+    assert.equal(sess.json.sessions[0].id, convId);
+    assert.equal(sess.json.sessions[0].title, 'Live Sync Test Session');
   } finally {
     await panel.close();
     await rm(tmp.root, { recursive: true, force: true });

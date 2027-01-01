@@ -420,9 +420,11 @@ export class UpdateService {
       this._state.releaseUrl = `https://github.com/${this.repo}`;
       this._state.error = null;
       await this._saveState();
+      this._checking = false;
       return this.getSnapshot();
     } catch (err) {
       this._state.error = err?.name === 'AbortError' ? 'Update check timed out' : String(err?.message || err || 'Check failed');
+      this._checking = false;
       return this.getSnapshot();
     } finally {
       this._checking = false;
@@ -532,11 +534,13 @@ export class UpdateService {
       this._state.appliedAt = this.now();
       this._state.error = null;
       await this._saveState();
+      this._applying = false;
       return this.getSnapshot();
     } catch (err) {
       this._state.error = err?.name === 'AbortError'
         ? 'Update download timed out'
         : String(err?.message || err || 'Update failed');
+      this._applying = false;
       return this.getSnapshot();
     } finally {
       this._applying = false;
@@ -566,6 +570,14 @@ export class UpdateService {
       void runIfEnabled();
     }, pollPeriod);
     this._timer.unref?.();
+  }
+
+  startBackgroundSchedule() {
+    return this.startScheduler();
+  }
+
+  dispose() {
+    return this.stopScheduler();
   }
 
   stopScheduler() {
