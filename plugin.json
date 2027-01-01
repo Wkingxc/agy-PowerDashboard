@@ -1,0 +1,7 @@
+{
+  "name": "agy-powerdashboard",
+  "display_name": "AGY PowerDashboard",
+  "description": "Unified Antigravity Desktop telemetry bar, 6-tab usage & cost analytics panel, Dubias model fingerprinting, and durable preferences.",
+  "version": "1.0.0",
+  "logo": "assets/logo.svg"
+}

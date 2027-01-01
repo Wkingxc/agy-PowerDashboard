@@ -1,0 +1,21 @@
+{
+  "command": "node",
+  "args": [
+    "--max-old-space-size=192",
+    "main.mjs"
+  ],
+  "restart_policy": "always",
+  "display_name": "AGY PowerDashboard",
+  "description": "Unified 6-tab Antigravity Desktop analytics, pricing, Dubias model detection, and settings panel",
+  "has_web_ui": true,
+  "ui_config": {
+    "display_name": "AGY PowerDashboard",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "AGY PowerDashboard"
+      }
+    ]
+  }
+}

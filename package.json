@@ -1,0 +1,18 @@
+{
+  "name": "agy-powerdashboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Clean-sheet Antigravity Desktop plugin combining inline telemetry, unified 6-tab analytics panel, pricing, and Dubias model fingerprinting.",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test tests/**/*.test.mjs",
+    "test:contracts": "node --test tests/contracts.test.mjs",
+    "start:sidecar": "node --max-old-space-size=192 sidecars/panel/main.mjs",
+    "install:plugin": "python manage.py install",
+    "uninstall:plugin": "python manage.py uninstall",
+    "migrate:legacy": "python manage.py migrate"
+  }
+}
