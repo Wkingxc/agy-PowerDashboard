@@ -129,6 +129,9 @@ export class CdpBridge {
     return [
       '(function(){',
       '  "use strict";',
+      '  try { window.__apdInlineBar && window.__apdInlineBar.dispose && window.__apdInlineBar.dispose(); } catch {}',
+      '  try { window.__apdSidebarShell && window.__apdSidebarShell.dispose && window.__apdSidebarShell.dispose(); } catch {}',
+      '  try { window.__apdHostBridge && window.__apdHostBridge.dispose && window.__apdHostBridge.dispose(); } catch {}',
       `  const __cfg = ${JSON.stringify(bootstrapConfig)};`,
       '  window.__APD_BOOTSTRAP__ = __cfg;',
       '  window.__apdPanelUrl = __cfg.panelUrl || __cfg.sidecarUrl;',

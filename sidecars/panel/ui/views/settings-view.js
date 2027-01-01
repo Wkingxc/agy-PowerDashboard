@@ -173,48 +173,70 @@
     const visible = order.filter(function (k) { return !hidden.has(k); });
     const isMinimal = prefs.stripMode === 'minimal';
     const isClassic = prefs.barVisualStyle === 'classic';
+    const lang = String(prefs.language || '').toLowerCase();
+    const ctxShort = lang === 'zh-cn' || lang === 'zh-tw' ? '上下文' : 'Ctx';
+    const wkShort = lang === 'zh-cn' ? '周' : lang === 'zh-tw' ? '週' : 'Wk';
 
-    const ringSvg = function (pct, stroke, isInner) {
-      const r = isInner ? 4.5 : 6;
-      const c = 2 * Math.PI * r;
-      const dash = ((pct / 100) * c).toFixed(1) + ' ' + c.toFixed(1);
-      return '<svg class="' + (isInner ? 'inner-ring' : '') + '" viewBox="0 0 16 16">' +
-        '<circle cx="8" cy="8" r="' + r + '" fill="none" stroke="var(--pt-rule)" stroke-width="2"/>' +
-        '<circle cx="8" cy="8" r="' + r + '" fill="none" stroke="' + stroke + '" stroke-width="2" stroke-dasharray="' + dash + '"/>' +
+    const quotaRingSvg = function (pct, stroke, isDual) {
+      if (isDual) {
+        return '<svg class="live-quota-ring" viewBox="0 0 20 20" aria-hidden="true">' +
+          '<path class="ring-track" d="M 2.81 7.53 A 7.6 7.6 0 0 1 17.19 7.53" pathLength="100"/>' +
+          '<path class="ring-track" d="M 2.81 12.47 A 7.6 7.6 0 0 0 17.19 12.47" pathLength="100"/>' +
+          '<path class="ring-arc" style="stroke:' + esc(stroke) + '" d="M 2.81 7.53 A 7.6 7.6 0 0 1 17.19 7.53" pathLength="100" stroke-dasharray="86 100"/>' +
+          '<path class="ring-arc" style="stroke:' + esc(stroke) + '" d="M 2.81 12.47 A 7.6 7.6 0 0 0 17.19 12.47" pathLength="100" stroke-dasharray="' + pct + ' 100"/>' +
+          '</svg>';
+      }
+      return '<svg class="live-quota-ring" viewBox="0 0 20 20" aria-hidden="true">' +
+        '<circle class="ring-track" cx="10" cy="10" r="7.6" pathLength="100"/>' +
+        '<circle class="ring-arc" style="stroke:' + esc(stroke) + '" cx="10" cy="10" r="7.6" transform="rotate(-90 10 10)" pathLength="100" stroke-dasharray="' + pct + ' 100"/>' +
         '</svg>';
     };
 
     const chips = visible.map(function (key) {
       if (key === 'speed') {
-        const c = colors.speed || 'var(--apd-accent)';
-        const ic = prefs.speedStyle === 'bolt' ? APD.icons.icon('bolt', 12) : APD.icons.icon('gauge', 12);
-        return '<span class="live-bar-chip" style="color:' + esc(c) + '">' + ic + (isMinimal ? '' : '<span>118.4 tok/s</span>') + '</span>';
+        const c = colors.speed || 'inherit';
+        const ic = prefs.speedStyle === 'bolt'
+          ? '<svg class="live-cat-badge" viewBox="0 0 16 10" aria-hidden="true"><path class="speed-bolt-icon" d="M9.5 0.3 4.2 5.4h3.5L6.5 9.7 11.8 4.6H8.3Z"/></svg>'
+          : '<svg class="live-cat-badge" viewBox="0 0 16 10" aria-hidden="true"><path class="speed-pulse-icon" d="M1 5h3l2-4 3 8 2-4h4"/></svg>';
+        return '<span class="live-bar-chip" style="color:' + esc(c) + '">' + ic + (isMinimal ? '' : '<strong>118.4</strong><span>tok/s</span>') + '</span>';
       }
       if (key === 'context') {
-        const c = colors.context || 'var(--apd-context-accent)';
-        const txt = prefs.contextChipMode === 'rounds'
-          ? APD.i18n.t('bar.rounds', { count: 14 })
-          : prefs.contextChipMode === 'compact'
-            ? '42%'
-            : '84K · 42%';
-        return '<span class="live-bar-chip" style="color:' + esc(c) + '"><span class="live-ring">' + ringSvg(42, c, false) + '</span>' + (isMinimal ? '' : '<span>' + esc(txt) + '</span>') + '</span>';
+        const ringColor = colors.context || 'var(--pt-accent)';
+        const textStyle = colors.context ? ' style="color:' + esc(colors.context) + '"' : '';
+        const ringSpan = '<span class="live-context-ring" style="--used-angle:151deg;--ring-color:' + esc(ringColor) + '"></span>';
+        const inner = isMinimal
+          ? ''
+          : (prefs.contextChipMode === 'label' ? '<span>' + esc(ctxShort) + '</span>' : '') +
+            '<strong>42%</strong>' +
+            (prefs.contextChipMode === 'rounds' ? '<span class="dim">· ' + (isEn ? '14T' : '14轮') + '</span>' : '');
+        return '<span class="live-bar-chip"' + textStyle + '>' + ringSpan + inner + '</span>';
       }
       if (key === 'cache') {
-        const c = (prefs.cacheHitTiers && colors.cacheHitHigh) || colors.cacheHit || colors.token || 'var(--pt-green)';
-        const txt = prefs.cacheChipMode === 'hit'
-          ? '93.2%'
-          : prefs.cacheChipMode === 'both'
-            ? '64.2K · 93%'
-            : '64.2K';
-        return '<span class="live-bar-chip" style="color:' + esc(c) + '">' + APD.icons.icon('tokens', 12) + (isMinimal ? '' : '<span>' + esc(txt) + '</span>') + '</span>';
+        const textStyle = colors.token ? ' style="color:' + esc(colors.token) + '"' : '';
+        const hitColor = (prefs.cacheHitTiers && colors.cacheHitHigh) || colors.cacheHit || 'var(--pt-accent)';
+        const icon = '<svg class="live-cache-icon" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 2 10 2 10 0V4M3 8c0 2 10 2 10 0"/></svg>';
+        const body = isMinimal
+          ? ''
+          : prefs.cacheChipMode === 'hit'
+            ? '<span style="color:' + esc(hitColor) + ';font-weight:600">93.2%</span>'
+            : prefs.cacheChipMode === 'both'
+              ? '<span>64.2K tok</span><span class="dim">·</span><span style="color:' + esc(hitColor) + ';font-weight:600">93.2%</span>'
+              : '<span>64.2K tok</span>';
+        return '<span class="live-bar-chip"' + textStyle + '>' + icon + body + '</span>';
       }
       // quota
-      const c = colors.quota || 'var(--apd-quota-accent)';
-      const isDual = prefs.quotaDisplay === 'both';
-      const ringHtml = '<span class="live-ring" data-ring-mode="' + (isDual ? 'dual' : 'single') + '">' +
-        ringSvg(72, c, false) + (isDual ? ringSvg(86, 'var(--pt-green)', true) : '') + '</span>';
-      const qTxt = prefs.quotaDisplay === 'compact' ? '72%' : APD.i18n.t('bar.weeklyRemaining', { percent: 72 });
-      return '<span class="live-bar-chip" style="color:' + esc(c) + '">' + ringHtml + (isMinimal ? '' : '<span>' + esc(qTxt) + '</span>') + '</span>';
+      const stroke = colors.quota || 'var(--pt-accent)';
+      const textStyle = colors.quota ? ' style="color:' + esc(colors.quota) + '"' : '';
+      const isDual = prefs.quotaDisplay !== 'weekly';
+      const ringHtml = quotaRingSvg(72, stroke, isDual);
+      const qHtml = isMinimal
+        ? ''
+        : prefs.quotaDisplay === 'compact'
+          ? '<strong>72%</strong>'
+          : prefs.quotaDisplay === 'both'
+            ? '<strong><span class="dim">5h </span>86%</strong><span class="dim">·</span><span><span class="dim">' + esc(wkShort) + ' </span>72%</span>'
+            : '<span class="dim">' + esc(wkShort) + '</span><strong>72%</strong>';
+      return '<span class="live-bar-chip"' + textStyle + '>' + ringHtml + qHtml + '</span>';
     });
 
     return '<div class="preview-band">' +

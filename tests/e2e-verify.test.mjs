@@ -644,10 +644,17 @@ test('e2e regression: plugin:// panelUrl, non-zero context percent from usedFrac
     const bundle = await bridge.buildInjectionBundle({ language: 'zh-CN' });
     assert.ok(bundle.includes('plugin://agy-powerdashboard--panel-57721/?token=tok123'), 'bundle must inject plugin:// panelUrl');
 
-    // 5. host/inline-bar.js must NOT insert stray footer below composer.box
+    // 5. host/inline-bar.js & CSS preserve verbatim original agy-context-dashboard bar parity
+    //    (12px conic-gradient .context-ring, 14px 2.35-stroke .quota-ring, compat/theme.cjs sync, no stray footer)
     const barSrc = await readFile(join(REPO_ROOT, 'host', 'inline-bar.js'), 'utf8');
+    const barCss = await readFile(join(REPO_ROOT, 'host', 'inline-bar.css'), 'utf8');
     assert.ok(!barSrc.includes('composer.box.parentElement.insertBefore(turnFooterNode'), 'must not inject stray footer below composer box');
-    assert.ok(barSrc.includes('buildContextRingSvg'), 'must render crisp SVG context ring');
+    assert.ok(barSrc.includes('buildContextRingSpan'), 'must render verbatim original conic-gradient context-ring span');
+    assert.ok(barSrc.includes('attachThemeController') && barSrc.includes('--color-primary'), 'must reuse verbatim compat/theme.cjs host color/surface engine');
+    assert.ok(!barSrc.includes('hostNode.style.cssText ='), 'must never wipe --apd-* theme vars via style.cssText');
+    assert.ok(barCss.includes('width: 12px') && barCss.includes('radial-gradient(circle, transparent 43%, #000 47%)'), 'context-ring must match verbatim 12px 43%/47% conic-gradient mask');
+    assert.ok(barCss.includes('width: 14px') && barCss.includes('stroke-width: 2.35'), 'quota-ring must match verbatim 14px 2.35 stroke-width');
+    assert.ok(bundle.includes('window.__apdInlineBar.dispose'), 'CDP bundle must hot-swap dispose stale instances on sidecar reload');
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

@@ -224,6 +224,31 @@ function summarizeLiveTrajectorySteps(steps = [], modelAliases = null) {
   };
 }
 
+function resolveQuotaFamily(value) {
+  const s = String(value || '');
+  if (!s) return null;
+  if (/(?:^|[^a-z])argon(?:$|[^a-z])/i.test(s)) return 'gemini-argon';
+  if (/gemini|hydrogen|carbon|neon|orchestrator/i.test(s)) return 'gemini';
+  if (/claude|sonnet|opus|haiku|anthropic|gpt|openai|perplexity|fable/i.test(s) || /(?:^|[^a-z0-9])o[134](?:$|[^a-z0-9])/i.test(s) || /^3p(?:$|[-_])/i.test(s)) {
+    return '3p';
+  }
+  return null;
+}
+
+function choosePrimaryQuotaGroup(groups, activeModel) {
+  if (!Array.isArray(groups) || !groups.length) return null;
+  const want = resolveQuotaFamily(activeModel);
+  if (want) {
+    const exact = groups.find((g) => resolveQuotaFamily(`${g.id || ''} ${g.name || ''}`) === want);
+    if (exact) return exact;
+    if (want === 'gemini-argon') {
+      const gemini = groups.find((g) => resolveQuotaFamily(`${g.id || ''} ${g.name || ''}`) === 'gemini');
+      if (gemini) return gemini;
+    }
+  }
+  return groups.find((g) => /gemini/i.test(String(g.id || ''))) || groups[0] || null;
+}
+
 function defaultEstimateCost(record) {
   // Conservative fallback per-1M rates when pricing service is unavailable
   const inRate = 2.0 / 1e6;
@@ -356,7 +381,10 @@ export class TelemetryAggregator {
     const activeSession = liveMetrics || matchedHistory || (!normalizedCid ? historyList[0] : null) || null;
     const normCtx = normalizeContextMetrics(activeSession?.context, activeSession?.model);
 
-    const primaryGroup = groups.find((g) => /gemini/i.test(g.id)) || groups[0] || null;
+    const primaryGroup = choosePrimaryQuotaGroup(groups, activeSession?.model);
+    const activeFamily = primaryGroup
+      ? resolveQuotaFamily(`${primaryGroup.id || ''} ${primaryGroup.name || ''}`)
+      : resolveQuotaFamily(activeSession?.model);
     const weeklyWin = primaryGroup?.windows?.weekly || null;
     const sessionWin = primaryGroup?.windows?.['5h'] || null;
 
@@ -366,6 +394,7 @@ export class TelemetryAggregator {
 
     const enrichedGroups = groups.map((g) => ({
       ...g,
+      family: resolveQuotaFamily(`${g.id || ''} ${g.name || ''}`),
       forecast5h: computeQuotaForecast(g.windows?.['5h'], this.now(), 5 * 3600 * 1000),
       forecastWeekly: computeQuotaForecast(g.windows?.weekly, this.now(), 7 * DAY_MS),
     }));
@@ -400,6 +429,8 @@ export class TelemetryAggregator {
       quota: {
         weeklyPercent,
         sessionPercent,
+        activeGroupId: primaryGroup?.id || null,
+        activeFamily,
         resetAt: weeklyWin?.resetAt || sessionWin?.resetAt || null,
         forecast,
         groups: enrichedGroups,

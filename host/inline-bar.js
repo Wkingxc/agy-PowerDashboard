@@ -1,11 +1,15 @@
 // AGY PowerDashboard — Shadow DOM Inline Status Bar
-// Classic-script browser compatible (CDP injection). Isolated [data-apd-bar="true"]
-// namespace, Measured-Free-Gap Layout Engine, weekly single-ring invariant,
-// rich hover/pinned detail cards, live sessions bubble, and optional turn footer.
+// Classic-script browser compatible (CDP injection).
+// Directly reuses agy-context-dashboard's exact theme/color/font engine (compat/theme.cjs),
+// verbatim 12px conic-gradient .context-ring, 14px/15px 2.35-stroke .quota-ring,
+// 16x10 pulse/bolt speed badge, cache cylinder, pill/classic styles, and quota family tinting,
+// paired with the Measured-Free-Gap Layout Engine that permanently fixes runtime icons-only collapse.
 (function initApdInlineBar(globalScope) {
   'use strict';
 
-  if (globalScope.__apdInlineBar) return;
+  if (globalScope.__apdInlineBar) {
+    try { globalScope.__apdInlineBar.dispose?.(); } catch {}
+  }
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -49,17 +53,431 @@
     { key: 'mcp', label: 'MCP', colorVar: '--apd-seg-mcp' },
   ];
 
+  // --- Verbatim agy-context-dashboard Theme Engine (compat/theme.cjs) ---
+  const BAR_COLOR_KEYS = ['speed', 'token', 'quota', 'context', 'cacheHit', 'cacheHitHigh', 'cacheHitMid', 'cacheHitLow', 'cacheHitCold'];
+  const SEG_COLOR_KEYS = ['seg-chat', 'seg-tool', 'seg-system', 'seg-rules', 'seg-skills', 'seg-subagents', 'seg-plugins', 'seg-mcp', 'seg-thinking', 'seg-reply', 'seg-assistant', 'seg-other'];
+  const THEME_PALETTES = {
+    dark: {
+      scheme: 'dark', page: '#121315', background: '#1c1d1f', card: '#2a2c2f', 'card-end': '#303235',
+      foreground: '#e1e3e7', chip: '#aaaeb6', muted: '#adb2ba', subtle: '#a3aab5', label: '#b8bdc5',
+      hover: '#292b2e', 'hover-text': '#d9dce2', accent: '#85a8ff', 'context-accent': '#7688b2',
+      'quota-accent': '#7ea5ff', 'claude-accent': '#e07a5f', emphasis: '#dbe5ff', border: '#41454d',
+      separator: '#ffffff15', track: '#ffffff15', control: '#383b3f', 'control-text': '#c2c7d1',
+      menu: '#303338', selected: '#444950', ring: '#9fadc7', 'ring-track': '#565c67', dot: '#777c84',
+      success: '#8bb19b', warning: '#f59e0b', danger: '#e99b9b', shadow: '#0005',
+      'seg-chat': '#2ee6a6', 'seg-tool': '#f28c38', 'seg-system': '#94a3b8', 'seg-rules': '#f05a67',
+      'seg-skills': '#38d97c', 'seg-subagents': '#cf79f2', 'seg-plugins': '#f5b82e', 'seg-mcp': '#ec5a96',
+      'seg-thinking': '#a78bfa', 'seg-reply': '#60a5fa', 'seg-assistant': '#7494b8', 'seg-other': '#64748b',
+    },
+    light: {
+      scheme: 'light', page: '#f5f6f8', background: '#ffffff', card: '#ffffff', 'card-end': '#f5f7fa',
+      foreground: '#202631', chip: '#485261', muted: '#596575', subtle: '#626d7c', label: '#515c6b',
+      hover: '#e9edf3', 'hover-text': '#172333', accent: '#315fc4', 'context-accent': '#4e6799',
+      'quota-accent': '#4678e6', 'claude-accent': '#c65d3b', emphasis: '#284e9b', border: '#ccd3df',
+      separator: '#18253b20', track: '#dce2ec', control: '#e8edf4', 'control-text': '#354255',
+      menu: '#ffffff', selected: '#e4ebf6', ring: '#4667a0', 'ring-track': '#c5cedd', dot: '#707b8a',
+      success: '#347451', warning: '#d97706', danger: '#b13c3c', shadow: '#14234026',
+      'seg-chat': '#0f9f74', 'seg-tool': '#d97706', 'seg-system': '#64748b', 'seg-rules': '#dc3545',
+      'seg-skills': '#16a34a', 'seg-subagents': '#a855f7', 'seg-plugins': '#ca8a04', 'seg-mcp': '#db2777',
+      'seg-thinking': '#7c3aed', 'seg-reply': '#2563eb', 'seg-assistant': '#476f95', 'seg-other': '#475569',
+    },
+  };
+  const GENERIC_FONTS = new Set(['sans-serif', 'serif', 'monospace', 'system-ui', 'ui-sans-serif', 'ui-serif', 'ui-monospace', 'cursive', 'fantasy', 'emoji', 'math', 'fangsong', '-apple-system', 'blinkmacsystemfont']);
+  const UNSAFE_FONT = /[;{}<>\\/\n\r\0]|url\s*\(|var\s*\(|expression\s*\(|javascript:|@import/i;
+  const FONT_KEYWORDS = new Set(['inherit', 'initial', 'unset', 'revert', 'revert-layer', 'default', 'none', 'normal']);
+
+  function normalizeHexColor(value) {
+    if (typeof value !== 'string') return null;
+    const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim());
+    if (!m) return null;
+    const h = m[1].length === 3 ? Array.from(m[1], (c) => c + c).join('') : m[1];
+    return `#${h.toLowerCase()}`;
+  }
+
+  function normalizeBarColors(value) {
+    const out = {};
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+    for (const key of BAR_COLOR_KEYS) {
+      const clean = normalizeHexColor(value[key]);
+      if (clean) out[key] = clean;
+    }
+    return out;
+  }
+
+  function sanitizeFontFamily(value) {
+    if (typeof value !== 'string') return null;
+    const raw = value.replace(/[\r\n\t]+/g, ' ').trim();
+    if (!raw || raw.length > 240 || UNSAFE_FONT.test(raw)) return null;
+    const parts = raw.split(',').map((part) => part.trim()).filter(Boolean);
+    if (!parts.length || parts.length > 12) return null;
+    const cleaned = [];
+    for (const part of parts) {
+      const quoted = /^(['"]).*\1$/.test(part);
+      const name = (quoted ? part.slice(1, -1) : part).trim();
+      if (!name || name.length > 80 || FONT_KEYWORDS.has(name.toLowerCase())) return null;
+      if (quoted && !/^[\p{L}\p{N} _.+()-]+$/u.test(name)) return null;
+      if (!quoted && !/^[\p{L}\p{N} _.-]+$/u.test(name)) return null;
+      const lower = name.toLowerCase();
+      if (GENERIC_FONTS.has(lower)) {
+        cleaned.push(lower === 'blinkmacsystemfont' ? 'BlinkMacSystemFont' : lower);
+        continue;
+      }
+      if (name.startsWith('-')) return null;
+      cleaned.push(quoted || /[^A-Za-z0-9_-]/.test(name) ? `'${name}'` : name);
+    }
+    return cleaned.join(', ');
+  }
+
+  function withFontFallback(family, mono = false) {
+    const clean = sanitizeFontFamily(family);
+    if (!clean) return null;
+    const tail = clean.split(',').at(-1)?.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+    if (GENERIC_FONTS.has(tail)) return clean;
+    return mono
+      ? `${clean}, ui-monospace, 'Cascadia Mono', 'Consolas', monospace`
+      : `${clean}, 'Microsoft YaHei', sans-serif`;
+  }
+
+  const luminance = (rgbVal) => rgbVal
+    .map((v) => {
+      const s = v / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    })
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
+  const mix = (a, b, amount) => a.map((v, i) => Math.round(v + (b[i] - v) * amount));
+  const mutedContext = (color, dark) => {
+    const l = Math.round(0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]);
+    const desat = mix(color, [l, l, l], dark ? 0.35 : 0.42);
+    return dark ? mix(desat, [38, 42, 48], 0.22) : desat;
+  };
+  const colorCss = (color) => `rgb(${color.join(' ')})`;
+
+  function attachThemeController(target, { onChange = null } = {}) {
+    const media = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : { matches: true, addEventListener() {}, removeEventListener() {} };
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext ? canvas.getContext('2d', { willReadFrequently: true }) : null;
+    let stopped = false;
+    let themeMode = 'auto';
+    let barColors = {};
+    let lastSig = null;
+
+    function rgb(color) {
+      if (!color || !context || (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && !CSS.supports('color', color))) {
+        return null;
+      }
+      try {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = 'transparent';
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+        if (a < 250) return null;
+        return [r, g, b];
+      } catch {
+        return null;
+      }
+    }
+
+    function fromColor(color) {
+      const values = rgb(color);
+      return values ? (0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2] >= 145 ? 'light' : 'dark') : null;
+    }
+
+    function explicit(element) {
+      if (!element) return null;
+      for (const key of ['data-theme', 'data-color-mode', 'data-theme-mode', 'data-vscode-theme-kind']) {
+        const value = element.getAttribute?.(key)?.toLowerCase();
+        if (/^(light|light-theme|vs|vscode-light|hc-light)$/.test(value || '')) return 'light';
+        if (/^(dark|dark-theme|vs-dark|vscode-dark|hc-black|hc-dark)$/.test(value || '')) return 'dark';
+      }
+      const classes = element.classList;
+      if (!classes) return null;
+      const light = ['light', 'light-theme', 'theme-light', 'vscode-light', 'vs'].some((v) => classes.contains(v));
+      const dark = ['dark', 'dark-theme', 'theme-dark', 'vscode-dark', 'vs-dark', 'hc-black'].some((v) => classes.contains(v));
+      return light === dark ? null : light ? 'light' : 'dark';
+    }
+
+    function resolveHostScheme() {
+      const root = document.documentElement;
+      const declared = explicit(document.body) || explicit(root);
+      if (declared) return declared;
+      const sdk = fromColor(getComputedStyle(root).getPropertyValue('--background').trim());
+      if (sdk) return sdk;
+      for (let element = target.parentElement; element; element = element.parentElement) {
+        const theme = explicit(element) || fromColor(getComputedStyle(element).backgroundColor);
+        if (theme) return theme;
+      }
+      const scheme = getComputedStyle(root).colorScheme;
+      if (scheme === 'light' || scheme === 'dark') return scheme;
+      return media.matches ? 'dark' : 'light';
+    }
+
+    function resolve() {
+      if (themeMode === 'light' || themeMode === 'dark') return themeMode;
+      return resolveHostScheme();
+    }
+
+    function hostColor(tokens) {
+      const elements = [target.parentElement, document.body, document.documentElement];
+      for (const element of elements.filter(Boolean)) {
+        const st = getComputedStyle(element);
+        for (const token of tokens) {
+          const value = st.getPropertyValue(token).trim();
+          if (!value) continue;
+          const color = rgb(value) || rgb(`hsl(${value})`);
+          if (color) return color;
+        }
+      }
+      return null;
+    }
+
+    function readableColor(color, surfaces) {
+      if (!color) return null;
+      const readable = (values) => surfaces.every((surface) => contrast(values, surface) >= 4.5);
+      if (readable(color)) return colorCss(color);
+      const ends = [[255, 255, 255], [0, 0, 0]];
+      const score = (values) => Math.min(...surfaces.map((surface) => contrast(values, surface)));
+      const end = score(ends[0]) >= score(ends[1]) ? ends[0] : ends[1];
+      for (let step = 1; step <= 100; step++) {
+        const mixed = mix(color, end, step / 100);
+        if (readable(mixed)) return colorCss(mixed);
+      }
+      return colorCss(end);
+    }
+
+    function deriveSurfaceValues(background, card, foreground, dark) {
+      const end = dark ? [255, 255, 255] : [0, 0, 0];
+      const hover = mix(card, end, 0.06);
+      const control = mix(card, end, 0.08);
+      const selected = mix(card, end, 0.12);
+      const surfaces = [background, card, hover, control, selected];
+      const text = rgb(readableColor(foreground, surfaces)) || foreground;
+      const values = {
+        page: background,
+        background,
+        card,
+        'card-end': card,
+        menu: card,
+        hover,
+        control,
+        selected,
+        foreground: text,
+        chip: mix(card, text, 0.8),
+        muted: mix(card, text, 0.75),
+        subtle: mix(card, text, 0.7),
+        label: mix(card, text, 0.8),
+        'hover-text': text,
+        'control-text': mix(card, text, 0.85),
+        border: mix(card, text, 0.24),
+        separator: mix(card, text, 0.14),
+        track: mix(card, text, 0.14),
+        'ring-track': mix(card, text, 0.24),
+        dot: mix(card, text, 0.6),
+      };
+      for (const key of ['chip', 'muted', 'subtle', 'label', 'control-text']) {
+        values[key] = rgb(readableColor(values[key], surfaces)) || values[key];
+      }
+      return {
+        values: {
+          ...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, colorCss(v)])),
+          shadow: dark ? 'rgba(0,0,0,.38)' : 'rgba(20,35,64,.14)',
+        },
+        surfaces,
+      };
+    }
+
+    function surfaceColors(theme) {
+      const followHost = themeMode === 'auto';
+      const explicitBg = hostColor(['--background', '--color-background']);
+      const explicitMatches = Boolean(explicitBg && ((luminance(explicitBg) < 0.35) === (theme === 'dark')));
+      let background = explicitBg && (followHost || explicitMatches) ? explicitBg : null;
+      if (!background) {
+        for (let element = target.parentElement; element; element = element.parentElement) {
+          const candidate = rgb(getComputedStyle(element).backgroundColor);
+          if (candidate && (followHost || (luminance(candidate) < 0.35) === (theme === 'dark'))) {
+            background = candidate;
+            break;
+          }
+        }
+      }
+      if (!background) return {};
+      const hostMatchesTheme = followHost || explicitMatches || (!explicitBg && resolveHostScheme() === theme);
+      const dark = luminance(background) < 0.35;
+      const end = dark ? [255, 255, 255] : [0, 0, 0];
+      let card = (hostMatchesTheme ? hostColor(['--popover', '--card', '--color-card']) : null) || mix(background, end, dark ? 0.05 : 0.015);
+      const commonContrast = (bg) => Math.max(...[[255, 255, 255], [0, 0, 0]].map((fg) => Math.min(contrast(fg, background), contrast(fg, bg))));
+      if (commonContrast(card) < 4.5) card = mix(background, end, dark ? 0.05 : 0.015);
+      const foreground = (hostMatchesTheme ? hostColor(['--foreground', '--color-foreground']) : null) || rgb(THEME_PALETTES[dark ? 'dark' : 'light'].foreground);
+      return deriveSurfaceValues(background, card, foreground, dark).values;
+    }
+
+    function hostCssVar(keys) {
+      for (const source of [target.parentElement, document.body, document.documentElement]) {
+        if (!source) continue;
+        const computed = getComputedStyle(source);
+        for (const key of keys) {
+          const clean = sanitizeFontFamily(source.style?.getPropertyValue?.(key)) || sanitizeFontFamily(computed.getPropertyValue(key));
+          if (clean) return clean;
+        }
+      }
+      return null;
+    }
+
+    function resolvedFonts() {
+      let ui = null;
+      for (const source of [target.parentElement, document.body, document.documentElement]) {
+        if (!source?.style?.fontFamily) continue;
+        const clean = sanitizeFontFamily(source.style.fontFamily);
+        if (clean) { ui = clean; break; }
+      }
+      ui ||= hostCssVar(['--ui-font-family', '--font-sans', '--font-family', '--vscode-font-family', '--antigravity-font-family']);
+      if (!ui) {
+        for (const source of [target.parentElement, document.body, document.documentElement]) {
+          if (!source) continue;
+          const clean = sanitizeFontFamily(getComputedStyle(source).fontFamily);
+          if (clean) { ui = clean; break; }
+        }
+      }
+      const mono = hostCssVar(['--vscode-editor-font-family', '--font-mono']);
+      return { font: withFontFallback(ui, false), fontMono: withFontFallback(mono, true) };
+    }
+
+    function update() {
+      if (stopped) return 'dark';
+      const theme = resolve();
+      const hostMatchesTheme = themeMode === 'auto' || resolveHostScheme() === theme;
+      if (target.getAttribute('data-apd-theme') !== theme) {
+        target.setAttribute('data-apd-theme', theme);
+      }
+      const values = surfaceColors(theme);
+      for (const key of SEG_COLOR_KEYS) values[key] = THEME_PALETTES[theme][key];
+      const surfaces = [values.card || THEME_PALETTES[theme].card, values.background || THEME_PALETTES[theme].background, values.control || THEME_PALETTES[theme].control].map(rgb).filter(Boolean);
+      const primarySurfaces = [values.background || THEME_PALETTES[theme].background, values.card || THEME_PALETTES[theme].card].map(rgb).filter(Boolean);
+      const domPrimary = hostMatchesTheme ? hostColor(['--primary', '--color-primary']) : null;
+      // Ignore host --primary tokens that are dark/low-contrast button surfaces
+      const usableDomPrimary = domPrimary && primarySurfaces.length && primarySurfaces.every((surface) => contrast(domPrimary, surface) >= 2.2)
+        ? domPrimary
+        : null;
+      if (usableDomPrimary) {
+        values.accent = colorCss(usableDomPrimary);
+        values.ring = colorCss(usableDomPrimary);
+        values['quota-accent'] = colorCss(usableDomPrimary);
+        values['context-accent'] = colorCss(mutedContext(usableDomPrimary, theme === 'dark'));
+      }
+      if ((usableDomPrimary || values.card) && surfaces.length) {
+        const emp = readableColor(usableDomPrimary || rgb(THEME_PALETTES[theme].emphasis), surfaces);
+        if (emp) values.emphasis = emp;
+      }
+      if (values.card && surfaces.length) {
+        for (const key of ['success', 'warning', 'danger']) {
+          const r = readableColor(rgb(THEME_PALETTES[theme][key]), surfaces);
+          if (r) values[key] = r;
+        }
+      }
+      for (const key of BAR_COLOR_KEYS) {
+        if (barColors[key]) {
+          const parsed = rgb(barColors[key]);
+          values[`bar-${key}`] = parsed && surfaces.length ? readableColor(parsed, surfaces) : barColors[key];
+        }
+      }
+      const fonts = resolvedFonts();
+      for (const key of [...Object.keys(THEME_PALETTES[theme]), ...BAR_COLOR_KEYS.map((k) => `bar-${k}`)]) {
+        const property = `--apd-${key}`;
+        const value = values[key];
+        if (value) {
+          if (target.style.getPropertyValue(property) !== value) target.style.setProperty(property, value);
+        } else if (target.style.getPropertyValue(property)) {
+          target.style.removeProperty(property);
+        }
+      }
+      const accentValues = rgb(values.accent || THEME_PALETTES[theme].accent);
+      if (accentValues) {
+        const onAccent = contrast([255, 255, 255], accentValues) >= contrast([16, 18, 20], accentValues) ? '#ffffff' : '#101214';
+        if (target.style.getPropertyValue('--apd-on-accent') !== onAccent) target.style.setProperty('--apd-on-accent', onAccent);
+        const softSurface = rgb(values.card || THEME_PALETTES[theme].card) || (theme === 'dark' ? [42, 44, 47] : [255, 255, 255]);
+        const soft = mix(accentValues, softSurface, theme === 'dark' ? 0.84 : 0.92);
+        const softCss = colorCss(soft);
+        const softText = readableColor(accentValues, [soft]) || colorCss(accentValues);
+        if (target.style.getPropertyValue('--apd-accent-soft') !== softCss) target.style.setProperty('--apd-accent-soft', softCss);
+        if (target.style.getPropertyValue('--apd-accent-soft-text') !== softText) target.style.setProperty('--apd-accent-soft-text', softText);
+      }
+      for (const [property, value] of [['--apd-font', fonts.font], ['--apd-font-mono', fonts.fontMono]]) {
+        if (value) {
+          if (target.style.getPropertyValue(property) !== value) target.style.setProperty(property, value);
+        } else if (target.style.getPropertyValue(property)) {
+          target.style.removeProperty(property);
+        }
+      }
+      const nextSig = JSON.stringify([theme, themeMode, barColors, values.background, values.card, values.accent, fonts.font, fonts.fontMono]);
+      if (lastSig !== null && lastSig !== nextSig) {
+        lastSig = nextSig;
+        onChange?.(theme);
+      } else {
+        lastSig = nextSig;
+      }
+      return theme;
+    }
+
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(update) : null;
+    const attributes = ['class', 'style', 'data-theme', 'data-color-mode', 'data-theme-mode', 'data-vscode-theme-kind', 'data-font', 'data-font-family'];
+    if (observer) {
+      const elements = new Set([document.documentElement, document.body]);
+      for (let element = target.parentElement; element; element = element.parentElement) elements.add(element);
+      for (const element of elements) {
+        if (element) observer.observe(element, { attributes: true, attributeFilter: attributes });
+      }
+      if (document.head) {
+        observer.observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'media', 'disabled'] });
+      }
+    }
+    media.addEventListener?.('change', update);
+    const timer = setInterval(update, 1500);
+    update();
+
+    return {
+      update,
+      setThemeMode(value) {
+        const next = value === 'light' || value === 'dark' ? value : 'auto';
+        if (next === themeMode) return resolve();
+        themeMode = next;
+        return update();
+      },
+      setBarColors(value) {
+        const next = normalizeBarColors(value);
+        if (JSON.stringify(next) === JSON.stringify(barColors)) return resolve();
+        barColors = next;
+        return update();
+      },
+      dispose() {
+        stopped = true;
+        observer?.disconnect();
+        media.removeEventListener?.('change', update);
+        clearInterval(timer);
+      },
+    };
+  }
+
   const FALLBACK_CSS = [
-    ':host{display:inline-flex;align-items:center;flex:0 1 auto;min-width:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;font-size:11px;color:var(--apd-foreground,#e1e3e7);position:relative}',
+    ':host{display:inline-flex;align-items:center;flex:0 1 auto;min-width:0;font-family:var(--apd-font,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif);font-size:11px;color:var(--apd-foreground,#e1e3e7);position:relative}',
     '*{box-sizing:border-box}[hidden]{display:none!important}button{font:inherit;cursor:pointer}',
-    'svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round;flex:none}',
-    '.bar{display:inline-flex;align-items:center;gap:4px;height:26px;min-height:26px;background:transparent;overflow:clip;min-width:0;max-width:100%}',
-    ':host([data-visual-style="pill"]) .bar{height:26px;padding:0 7px;gap:0;border-radius:999px;background:transparent}',
+    'svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round;flex:none}',
+    'svg.cat-badge{width:16px;height:10px;fill:none;stroke:none;stroke-width:0;overflow:visible}',
+    'svg.cat-badge .speed-pulse-icon{fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}',
+    'svg.cat-badge .speed-bolt-icon{fill:var(--apd-bar-speed,var(--apd-bolt,#fbbf24));stroke:none}',
+    '.bar{display:flex;align-items:center;gap:4px;min-height:28px;background:transparent;overflow:clip;min-width:0;max-width:100%}',
+    ':host([data-visual-style="pill"]) .bar{height:26px;min-height:26px;padding:0 7px;gap:0;border-radius:999px;background:transparent}',
     ':host([data-visual-style="pill"]) .bar:hover{background:color-mix(in srgb,var(--apd-foreground,#e1e3e7) 6.5%,transparent)}',
-    ':host([data-visual-style="pill"]) .chip{padding:1px 6px;gap:3.5px;border-radius:999px}',
+    ':host([data-visual-style="pill"]) .chip{padding:1px 6px;gap:3.5px;border-radius:999px;line-height:16px}',
     ':host([data-visual-style="pill"]:not([data-tier="icons-only"]):not([data-tier="minimal-icon"])) .chip:not([hidden]) ~ .chip:not([hidden]){position:relative;margin-left:4px}',
     ':host([data-visual-style="pill"]:not([data-tier="icons-only"]):not([data-tier="minimal-icon"])) .chip:not([hidden]) ~ .chip:not([hidden])::before{content:"";position:absolute;left:-2.5px;top:50%;width:1px;height:10px;transform:translateY(-50%);background:color-mix(in srgb,var(--apd-foreground,#e1e3e7) 16%,transparent)}',
-    '.chip{display:inline-flex;flex:0 0 auto;align-items:center;gap:3.5px;color:var(--apd-chip,#aaaeb6);background:transparent;border:0;border-radius:6px;padding:2px 4px;white-space:nowrap;line-height:16px}',
+    '.chip{display:flex;flex:0 0 auto;align-items:center;gap:3.5px;color:var(--apd-chip,#aaaeb6);background:transparent;border:0;border-radius:6px;padding:2px 4px;white-space:nowrap;line-height:18px}',
+    '.chip strong{font-weight:550;font-variant-numeric:tabular-nums}.dim{color:var(--apd-muted,#adb2ba)}',
+    '.context-ring{display:inline-block;flex:none;width:12px;height:12px;border-radius:50%;background:conic-gradient(var(--ring-color,var(--apd-ring,#9fadc7)) var(--used-angle,0deg),var(--apd-ring-track,#565c67) 0);mask:radial-gradient(circle,transparent 43%,#000 47%);-webkit-mask:radial-gradient(circle,transparent 43%,#000 47%)}',
+    '.quota-ring{width:14px;height:14px;stroke-width:2.35}.quota-ring .ring-track{stroke:color-mix(in srgb,var(--apd-ring-track,#565c67) 78%,transparent)}.quota-ring .ring-arc{stroke:var(--apd-bar-quota,var(--apd-quota-accent,var(--apd-accent,#85a8ff)))}',
     '.quota-ring[data-ring-mode="single"] .ring-dual{display:none}.quota-ring:not([data-ring-mode="single"]) .ring-single{display:none}',
     ':host([data-tier="icons-only"]) .chip>:not(svg):not(.context-ring){display:none!important}',
     ':host([data-tier="minimal-icon"]) .chip:not([data-card="context"]){display:none!important}',
@@ -88,8 +506,10 @@
   let hostNode = null;
   let shadowRoot = null;
   let barEl = null;
+  let themeController = null;
   let leftQuotaNode = null;
   let leftQuotaShadow = null;
+  let leftThemeController = null;
   let turnFooterNode = null;
   let rowResizeObserver = null;
   let rowMutationObserver = null;
@@ -127,10 +547,22 @@
 
   function formatCompact(n) {
     if (typeof n !== 'number' || !Number.isFinite(n)) return '—';
+    const sign = n < 0 ? '-' : '';
     const abs = Math.abs(n);
-    if (abs >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
-    if (abs >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
-    if (abs >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+    for (const [base, suffix, nextBase, nextSuffix] of [
+      [1e12, 'T', 0, ''],
+      [1e9, 'B', 1e12, 'T'],
+      [1e6, 'M', 1e9, 'B'],
+      [1e3, 'K', 1e6, 'M'],
+    ]) {
+      if (abs >= base) {
+        const scaled = abs / base;
+        const rounded = Number(scaled.toFixed(1));
+        return nextBase && rounded * base >= nextBase
+          ? `${sign}1${nextSuffix}`
+          : `${sign}${rounded}${suffix}`;
+      }
+    }
     return String(Math.round(n));
   }
 
@@ -167,84 +599,74 @@
     }
   }
 
-  function resolveTheme() {
-    if (prefs.themeMode === 'light' || prefs.themeMode === 'dark') return prefs.themeMode;
-    const root = document.documentElement;
-    const attr = (document.body?.getAttribute('data-theme') || root?.getAttribute('data-theme') || '').toLowerCase();
-    if (attr.includes('light')) return 'light';
-    if (attr.includes('dark')) return 'dark';
-    try {
-      const bg = getComputedStyle(document.body).backgroundColor;
-      const m = bg.match(/\d+/g);
-      if (m && m.length >= 3) {
-        const lum = 0.2126 * Number(m[0]) + 0.7152 * Number(m[1]) + 0.0722 * Number(m[2]);
-        return lum >= 145 ? 'light' : 'dark';
-      }
-    } catch {}
-    if (typeof window.matchMedia === 'function') {
-      return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-    }
-    return 'dark';
-  }
-
-  function syncHostVisualTokens(target) {
-    if (!target || typeof window.getComputedStyle !== 'function') return;
-    try {
-      // Match Antigravity's native UI font cleanly.
-      let hostFont = '';
-      for (const src of [target.parentElement, document.body, document.documentElement]) {
-        if (!src) continue;
-        const cs = getComputedStyle(src);
-        for (const v of ['--ui-font-family', '--font-sans', '--font-family']) {
-          const val = cs.getPropertyValue(v).trim();
-          if (val && !/[;{}<>]/.test(val)) { hostFont = val; break; }
-        }
-        if (hostFont) break;
-        const ff = cs.fontFamily && cs.fontFamily.trim();
-        if (ff && !/[;{}<>]/.test(ff)) { hostFont = ff; break; }
-      }
-      if (hostFont) target.style.setProperty('--apd-font', hostFont);
-
-      // Sync Antigravity's primary accent & chip foreground tones when in auto theme mode.
-      const theme = resolveTheme();
-      const bodyCs = document.body ? getComputedStyle(document.body) : null;
-      const rootCs = document.documentElement ? getComputedStyle(document.documentElement) : null;
-      const primaryRaw = (bodyCs?.getPropertyValue('--primary') || rootCs?.getPropertyValue('--primary') || '').trim();
-      if (primaryRaw && !/^#?(?:0{3,6}|1[0-9a-f]{5}|2[0-9a-f]{5})$/i.test(primaryRaw)) {
-        const probe = document.createElement('span');
-        probe.style.color = primaryRaw;
-        if (!probe.style.color && /^\d/.test(primaryRaw)) probe.style.color = `hsl(${primaryRaw})`;
-        if (probe.style.color) {
-          target.style.setProperty('--apd-accent', probe.style.color);
-          target.style.setProperty('--apd-quota-accent', probe.style.color);
-          target.style.setProperty('--apd-ring', probe.style.color);
-        }
-      }
-      // Subtle chip color matching host muted foreground when dark/light.
-      target.style.setProperty('--apd-chip', theme === 'light' ? '#485261' : '#aaaeb6');
-    } catch {}
-  }
-
-  function applyThemeAndPrefsToHost(target) {
+  function applyLayoutStyleWithoutWipingVars(target, placement) {
     if (!target) return;
-    target.setAttribute('data-apd-theme', resolveTheme());
+    // Set ONLY layout properties — NEVER overwrite cssText (which wipes --apd-* theme vars!)
+    target.style.boxSizing = 'border-box';
+    if (placement === 'footer') {
+      target.style.position = 'relative';
+      target.style.top = '';
+      target.style.right = '';
+      target.style.zIndex = '';
+      target.style.display = 'flex';
+      target.style.alignItems = 'center';
+      target.style.justifyContent = 'center';
+      target.style.width = '100%';
+      target.style.minWidth = '0';
+      target.style.maxWidth = '100%';
+      target.style.height = '26px';
+      target.style.margin = '4px 0 0';
+    } else if (placement === 'topbar') {
+      target.style.position = 'fixed';
+      target.style.top = '6px';
+      target.style.right = '120px';
+      target.style.zIndex = '2147482000';
+      target.style.display = 'flex';
+      target.style.alignItems = 'center';
+      target.style.justifyContent = '';
+      target.style.width = 'auto';
+      target.style.minWidth = '0';
+      target.style.maxWidth = 'calc(100vw - 260px)';
+      target.style.height = '28px';
+      target.style.margin = '0';
+    } else {
+      target.style.position = 'relative';
+      target.style.top = '';
+      target.style.right = '';
+      target.style.zIndex = '';
+      target.style.display = 'inline-flex';
+      target.style.alignItems = 'center';
+      target.style.justifyContent = '';
+      target.style.width = '';
+      target.style.minWidth = '0';
+      target.style.maxWidth = '100%';
+      target.style.height = '28px';
+      target.style.margin = '0 3px';
+    }
+  }
+
+  function applyPrefsAttributes(target, { isLeft = false } = {}) {
+    if (!target) return;
+    target.setAttribute('lang', prefs.language || 'zh-CN');
     target.setAttribute('data-visual-style', prefs.barVisualStyle || 'pill');
     target.setAttribute('data-placement', prefs.barPlacement || 'inline');
     target.setAttribute('data-cache-chip-mode', prefs.cacheChipMode || 'tokens');
     target.setAttribute('data-cache-hit-tone', prefs.cacheHitTone || 'accent');
     target.setAttribute('data-cache-hit-tiers', String(prefs.cacheHitTiers !== false));
-    target.setAttribute('data-quota-left', prefs.quotaMount === 'left' && prefs.barPlacement === 'inline' ? 'true' : 'false');
-    syncHostVisualTokens(target);
+    target.setAttribute('data-speed-style', prefs.speedStyle || 'minimal');
+    if (isLeft) {
+      target.setAttribute('data-quota-left-mount', 'true');
+    } else {
+      target.setAttribute('data-quota-left', prefs.quotaMount === 'left' && prefs.barPlacement === 'inline' ? 'true' : 'false');
+    }
+  }
 
-    const colors = prefs.barColors && typeof prefs.barColors === 'object' ? prefs.barColors : {};
-    const keys = ['speed', 'token', 'quota', 'context', 'cacheHit', 'cacheHitHigh', 'cacheHitMid', 'cacheHitLow', 'cacheHitCold'];
-    for (const key of keys) {
-      const prop = `--apd-bar-${key}`;
-      if (typeof colors[key] === 'string' && /^#[0-9a-f]{6}$/i.test(colors[key])) {
-        target.style.setProperty(prop, colors[key]);
-      } else {
-        target.style.removeProperty(prop);
-      }
+  function syncThemeControllers() {
+    for (const ctrl of [themeController, leftThemeController]) {
+      if (!ctrl) continue;
+      ctrl.setThemeMode(prefs.themeMode || 'auto');
+      ctrl.setBarColors(prefs.barColors || {});
+      ctrl.update();
     }
   }
 
@@ -287,17 +709,19 @@
     return null;
   }
 
+  // Exact original speed icons (16x10 cat-badge pulse / bolt)
   function buildSpeedIcon() {
     if (prefs.speedStyle === 'bolt') {
-      return svgEl('svg', { viewBox: '0 0 16 12', 'aria-hidden': 'true' }, [
-        svgEl('path', { d: 'M9.5 0.5 4.2 6h3.5L6.5 11.5 11.8 6H8.3Z' }),
+      return svgEl('svg', { class: 'cat-badge', viewBox: '0 0 16 10', 'aria-hidden': 'true' }, [
+        svgEl('path', { class: 'speed-bolt-icon', d: 'M9.5 0.3 4.2 5.4h3.5L6.5 9.7 11.8 4.6H8.3Z' }),
       ]);
     }
-    return svgEl('svg', { viewBox: '0 0 16 10', 'aria-hidden': 'true' }, [
-      svgEl('path', { d: 'M1 5h3l2-4 3 8 2-4h4' }),
+    return svgEl('svg', { class: 'cat-badge', viewBox: '0 0 16 10', 'aria-hidden': 'true' }, [
+      svgEl('path', { class: 'speed-pulse-icon', d: 'M1 5h3l2-4 3 8 2-4h4' }),
     ]);
   }
 
+  // Exact original cache cylinder icon (16x16, rendered 13x13 stroke-width 1.2)
   function buildCacheIcon() {
     return svgEl('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, [
       svgEl('ellipse', { cx: 8, cy: 4, rx: 5, ry: 2 }),
@@ -305,28 +729,48 @@
     ]);
   }
 
-  function buildQuotaRingSvg(ringMode, fivePct, weekPct) {
-    const svg = svgEl('svg', {
+  function quotaLevelOf(pct) {
+    if (typeof pct !== 'number' || !Number.isFinite(pct)) return 'unknown';
+    if (pct <= 10) return 'danger';
+    if (pct <= 25) return 'warn';
+    return 'ok';
+  }
+
+  function arcAttrs(pct) {
+    if (typeof pct !== 'number' || !Number.isFinite(pct)) {
+      return { 'stroke-dasharray': '16 18', 'data-arc-level': 'unknown', 'data-empty': null };
+    }
+    const clamped = Math.max(0, Math.min(100, pct));
+    return {
+      'stroke-dasharray': `${clamped.toFixed(2)} 100`,
+      'data-arc-level': quotaLevelOf(clamped),
+      'data-empty': clamped <= 0.1 ? 'true' : null,
+    };
+  }
+
+  // Exact original quota ring SVG (viewBox 0 0 20 20, r=7.6, stroke-width 2.35)
+  function buildQuotaRingSvg(ringMode, fivePct, weekPct, singlePct) {
+    return svgEl('svg', {
       class: 'quota-ring',
       viewBox: '0 0 20 20',
       'data-ring-mode': ringMode,
       'aria-hidden': 'true',
     }, [
-      svgEl('path', { class: 'ring-track ring-dual', d: 'M 2.81 7.53 A 7.6 7.6 0 0 1 17.19 7.53', pathLength: 100 }),
-      svgEl('path', { class: 'ring-track ring-dual', d: 'M 2.81 12.47 A 7.6 7.6 0 0 0 17.19 12.47', pathLength: 100 }),
+      svgEl('path', { class: 'ring-track ring-dual ring-track-5h', d: 'M 2.81 7.53 A 7.6 7.6 0 0 1 17.19 7.53', pathLength: 100 }),
+      svgEl('path', { class: 'ring-track ring-dual ring-track-wk', d: 'M 2.81 12.47 A 7.6 7.6 0 0 0 17.19 12.47', pathLength: 100 }),
       svgEl('path', {
-        class: 'ring-arc ring-dual',
+        class: 'ring-arc ring-dual ring-arc-5h',
         'data-ring-arc': '5h',
         d: 'M 2.81 7.53 A 7.6 7.6 0 0 1 17.19 7.53',
         pathLength: 100,
-        'stroke-dasharray': `${Math.max(0, Math.min(100, fivePct ?? 0))} 100`,
+        ...arcAttrs(fivePct),
       }),
       svgEl('path', {
-        class: 'ring-arc ring-dual',
+        class: 'ring-arc ring-dual ring-arc-wk',
         'data-ring-arc': 'weekly',
         d: 'M 2.81 12.47 A 7.6 7.6 0 0 0 17.19 12.47',
         pathLength: 100,
-        'stroke-dasharray': `${Math.max(0, Math.min(100, weekPct ?? 0))} 100`,
+        ...arcAttrs(weekPct),
       }),
       svgEl('circle', { class: 'ring-track ring-single', cx: 10, cy: 10, r: 7.6, pathLength: 100 }),
       svgEl('circle', {
@@ -337,10 +781,9 @@
         r: 7.6,
         transform: 'rotate(-90 10 10)',
         pathLength: 100,
-        'stroke-dasharray': `${Math.max(0, Math.min(100, weekPct ?? fivePct ?? 0))} 100`,
+        ...arcAttrs(singlePct),
       }),
     ]);
-    return svg;
   }
 
   function hasTelemetryData(m) {
@@ -349,30 +792,9 @@
       m.connected ||
       (m.speed && typeof m.speed.tokensPerSec === 'number') ||
       (m.context && m.context.usedTokens > 0) ||
-      (m.cache && (m.cache.readTokens > 0 || m.cache.writeTokens > 0)) ||
+      (m.cache && (m.cache.totalTokens > 0 || m.cache.readTokens > 0 || m.cache.writeTokens > 0)) ||
       (m.quota && (typeof m.quota.weeklyPercent === 'number' || typeof m.quota.sessionPercent === 'number')),
     );
-  }
-
-  function buildContextRingSvg(pctNum) {
-    const clamped = Number.isFinite(pctNum) ? Math.max(0, Math.min(100, pctNum)) : 0;
-    return svgEl('svg', {
-      class: 'context-ring',
-      viewBox: '0 0 20 20',
-      'aria-hidden': 'true',
-    }, [
-      svgEl('circle', { class: 'ring-track', cx: 10, cy: 10, r: 7.4, pathLength: 100 }),
-      svgEl('circle', {
-        class: 'ring-arc',
-        cx: 10,
-        cy: 10,
-        r: 7.4,
-        transform: 'rotate(-90 10 10)',
-        pathLength: 100,
-        'stroke-dasharray': `${clamped} 100`,
-        'data-empty': clamped <= 0 ? 'true' : null,
-      }),
-    ]);
   }
 
   function resolveContextPercent(ctx) {
@@ -391,11 +813,53 @@
     return max > 0 ? 0 : null;
   }
 
+  function resolveQuotaFamily(m) {
+    const explicit = m?.quota?.activeFamily;
+    if (explicit) return explicit;
+    const raw = `${m?.model || ''} ${composer?.model?.textContent || ''}`;
+    if (/(?:^|[^a-z])argon(?:$|[^a-z])/i.test(raw)) return 'gemini-argon';
+    if (/claude|sonnet|opus|haiku|anthropic|gpt|openai|perplexity|fable/i.test(raw) || /(?:^|[^a-z0-9])o[134](?:$|[^a-z0-9])/i.test(raw)) {
+      return '3p';
+    }
+    return null;
+  }
+
   function contextShortLabel() {
     const lang = String(prefs.language || '').toLowerCase();
-    if (lang === 'zh-cn') return '上下文';
-    if (lang === 'zh-tw') return '上下文';
+    if (lang === 'zh-cn' || lang === 'zh-tw') return '上下文';
     return 'Ctx';
+  }
+
+  function weekShortLabel() {
+    const lang = String(prefs.language || '').toLowerCase();
+    if (lang === 'zh-cn') return '周';
+    if (lang === 'zh-tw') return '週';
+    return 'Wk';
+  }
+
+  function roundsChipLabel(rounds) {
+    const lang = String(prefs.language || '').toLowerCase();
+    if (lang === 'zh-cn') return `· ${rounds}轮`;
+    if (lang === 'zh-tw') return `· ${rounds}輪`;
+    return `· ${rounds}T`;
+  }
+
+  // Exact original conic-gradient 12px context ring span
+  function buildContextRingSpan(resolvedPct) {
+    const ring = el('span', 'context-ring');
+    ring.setAttribute('aria-hidden', 'true');
+    const hasCapacity = typeof resolvedPct === 'number' && Number.isFinite(resolvedPct);
+    const frac = hasCapacity ? Math.max(0, Math.min(1, resolvedPct / 100)) : 0;
+    const ringColor = !hasCapacity
+      ? 'var(--apd-bar-context, var(--apd-ring))'
+      : frac >= 0.9
+        ? 'var(--apd-danger)'
+        : frac >= 0.75
+          ? 'var(--apd-warning)'
+          : 'var(--apd-bar-context, var(--apd-ring))';
+    ring.style.setProperty('--used-angle', `${frac * 360}deg`);
+    ring.style.setProperty('--ring-color', ringColor);
+    return ring;
   }
 
   function buildChipElement(cardKey) {
@@ -408,24 +872,28 @@
     if (cardKey === 'speed') {
       btn.appendChild(buildSpeedIcon());
       const tps = typeof m.speed?.tokensPerSec === 'number' ? m.speed.tokensPerSec.toFixed(1) : '—';
-      const val = el('strong', 'speed-val', tps);
-      const unit = el('span', 'speed-unit', 'tok/s');
-      btn.appendChild(val);
-      btn.appendChild(unit);
+      btn.appendChild(el('strong', 'speed-val', tps));
+      btn.appendChild(el('span', 'speed-unit', 'tok/s'));
     } else if (cardKey === 'context') {
       const resolvedPct = resolveContextPercent(m.context);
-      const pctNum = resolvedPct !== null ? resolvedPct : 0;
-      if (pctNum >= 90) btn.setAttribute('data-alert', 'danger');
-      else if (pctNum >= 75) btn.setAttribute('data-alert', 'warning');
-      btn.appendChild(buildContextRingSvg(pctNum));
-      if (prefs.contextChipMode === 'label') {
-        btn.appendChild(el('span', 'context-label', contextShortLabel()));
-      }
-      const pctText = resolvedPct !== null ? `${Math.round(pctNum)}%` : '—';
+      const hasCapacity = resolvedPct !== null;
+      const pctNum = hasCapacity ? resolvedPct : 0;
+      const ctxMode = prefs.contextChipMode || 'label';
+      const rounds = Number.isSafeInteger(m.context?.rounds) && m.context.rounds > 0 ? m.context.rounds : 0;
+      const showRounds = hasCapacity && rounds > 0 && ctxMode === 'rounds';
+      btn.setAttribute('data-ctx-mode', ctxMode);
+      if (showRounds) btn.setAttribute('data-has-rounds', 'true');
+      if (hasCapacity && pctNum >= 90) btn.setAttribute('data-alert', 'danger');
+      else if (hasCapacity && pctNum >= 75) btn.setAttribute('data-alert', 'warning');
+
+      btn.appendChild(buildContextRingSpan(resolvedPct));
+      btn.appendChild(el('span', 'context-label', contextShortLabel()));
+      const hasUsedOnly = !hasCapacity && Number.isSafeInteger(m.context?.usedTokens) && m.context.usedTokens > 0;
+      const pctText = hasCapacity ? `${Math.round(pctNum)}%` : (hasUsedOnly ? formatCompact(m.context.usedTokens) : '—');
       btn.appendChild(el('strong', 'context-percent', pctText));
-      if (prefs.contextChipMode === 'rounds' && m.context?.rounds > 0) {
-        btn.appendChild(el('span', 'context-rounds dim', `${m.context.rounds}R`));
-      }
+      const roundsEl = el('span', 'context-rounds dim', showRounds ? roundsChipLabel(rounds) : '');
+      roundsEl.hidden = !showRounds;
+      btn.appendChild(roundsEl);
     } else if (cardKey === 'cache') {
       btn.appendChild(buildCacheIcon());
       const total = typeof m.cache?.totalTokens === 'number' && m.cache.totalTokens > 0
@@ -441,28 +909,71 @@
         const pctVal = hitRate <= 1 ? hitRate * 100 : hitRate;
         hitSpan.setAttribute('data-tone', pctVal >= 90 ? 'high' : pctVal >= 80 ? 'mid' : pctVal >= 70 ? 'low' : 'cold');
       }
+      hitSpan.hidden = prefs.cacheChipMode === 'tokens' || (prefs.cacheChipMode !== 'hit' && hitRate === null);
       btn.appendChild(hitSpan);
     } else if (cardKey === 'quota') {
       const engine = getEngine();
-      const hasFive = typeof m.quota?.sessionPercent === 'number';
-      const hasWeek = typeof m.quota?.weeklyPercent === 'number';
-      const ringMode = engine
-        ? engine.resolveQuotaRingMode({ quotaDisplay: prefs.quotaDisplay, hasFiveHour: hasFive, hasWeekly: hasWeek })
-        : (prefs.quotaDisplay === 'weekly' ? 'single' : (hasFive && hasWeek ? 'dual' : 'single'));
+      const mode = prefs.quotaDisplay || 'weekly';
+      const hasFive = typeof m.quota?.sessionPercent === 'number' && Number.isFinite(m.quota.sessionPercent);
+      const hasWeek = typeof m.quota?.weeklyPercent === 'number' && Number.isFinite(m.quota.weeklyPercent);
       const fivePct = hasFive ? m.quota.sessionPercent : null;
       const weekPct = hasWeek ? m.quota.weeklyPercent : null;
-      const primaryPct = prefs.quotaDisplay === 'weekly' ? (weekPct ?? fivePct) : (fivePct ?? weekPct);
-      if (typeof primaryPct === 'number') {
-        if (primaryPct <= 10) btn.setAttribute('data-quota-level', 'danger');
-        else if (primaryPct <= 25) btn.setAttribute('data-quota-level', 'warn');
-      } else {
-        btn.setAttribute('data-quota-level', 'unknown');
+      const ringMode = engine
+        ? engine.resolveQuotaRingMode({ quotaDisplay: mode, hasFiveHour: hasFive, hasWeekly: hasWeek })
+        : (mode === 'weekly' ? 'single' : (hasFive && hasWeek ? 'dual' : 'single'));
+
+      // Exact original quotaRingView primary window selection
+      const nums = [fivePct, weekPct].filter((v) => v !== null);
+      const minPct = nums.length ? Math.min(...nums) : null;
+      let show = null;
+      if (mode === 'compact') show = hasFive ? '5h' : (hasWeek ? 'weekly' : null);
+      else if (mode === 'weekly') show = hasWeek ? 'weekly' : (hasFive ? '5h' : null);
+      else if (mode === 'auto') show = minPct !== null && minPct <= 25 ? (fivePct === minPct ? '5h' : 'weekly') : (hasFive ? '5h' : (hasWeek ? 'weekly' : null));
+      else show = hasFive && (!hasWeek || fivePct <= weekPct) ? '5h' : (hasWeek ? 'weekly' : null);
+
+      const singlePct = show === '5h' ? fivePct : (show === 'weekly' ? weekPct : null);
+      const level = quotaLevelOf(singlePct);
+      if (level !== 'ok') btn.setAttribute('data-quota-level', level);
+
+      if (mode === 'compact' && show) {
+        const other = show === '5h' ? weekPct : fivePct;
+        if (other !== null && other <= 25) {
+          btn.setAttribute('data-quota-dot', other <= 10 ? 'danger' : 'warn');
+        }
       }
-      btn.appendChild(buildQuotaRingSvg(ringMode, fivePct, weekPct));
+
+      const family = resolveQuotaFamily(m);
+      if (family) btn.setAttribute('data-quota-family', family);
+
+      btn.appendChild(buildQuotaRingSvg(ringMode, fivePct, weekPct, singlePct));
+
+      // Exact original .quota-text markup: Wk 96% / 周 96% / 5h 98% · Wk 96% / compact 96%
       const textWrap = el('span', 'quota-text');
-      textWrap.appendChild(el('span', '', typeof primaryPct === 'number' ? `${Math.round(primaryPct)}%` : '—'));
-      if (prefs.quotaDisplay === 'both' && hasFive && hasWeek) {
-        textWrap.appendChild(el('span', 'quota-secondary dim', ` / ${Math.round(weekPct)}%`));
+      const wkTag = weekShortLabel();
+      const tagOf = (w) => (w === '5h' ? '5h' : wkTag);
+      const fmtPct = (v) => `${Math.round(Math.max(0, Math.min(100, v)))}%`;
+
+      if (mode === 'both' && (hasFive || hasWeek)) {
+        const appendSeg = (w, val, isPrimary, isSecondary) => {
+          const holder = el(isPrimary && val !== null ? 'strong' : 'span', isSecondary ? (val === null ? 'dim quota-secondary' : 'quota-secondary') : (val === null ? 'dim' : ''));
+          holder.appendChild(el('span', 'quota-tag', `${tagOf(w)} `));
+          holder.appendChild(document.createTextNode(val !== null ? fmtPct(val) : '—'));
+          textWrap.appendChild(holder);
+        };
+        const primary = show || '5h';
+        if (hasFive) appendSeg('5h', fivePct, primary === '5h', primary !== '5h');
+        if (hasWeek) {
+          if (hasFive) textWrap.appendChild(el('span', 'dim quota-secondary', '·'));
+          appendSeg('weekly', weekPct, primary === 'weekly', primary !== 'weekly');
+        }
+      } else if (show) {
+        const val = show === '5h' ? fivePct : weekPct;
+        if (mode !== 'compact') {
+          textWrap.appendChild(el('span', 'dim quota-tag', tagOf(show)));
+        }
+        textWrap.appendChild(val !== null ? el('strong', '', fmtPct(val)) : el('span', 'dim', '—'));
+      } else {
+        textWrap.appendChild(el('span', 'dim', '—'));
       }
       btn.appendChild(textWrap);
     }
@@ -499,7 +1010,7 @@
       liveBtn.id = 'apd-live-chip';
       liveBtn.setAttribute('aria-expanded', activeCard === 'live' ? 'true' : 'false');
       liveBtn.appendChild(el('span', 'live-dot'));
-      liveBtn.appendChild(el('span', '', `${liveList.length} live`));
+      liveBtn.appendChild(el('span', '', `${liveList.length}`));
       liveBtn.addEventListener('pointerenter', () => scheduleOpenCard('live', liveBtn));
       liveBtn.addEventListener('pointerleave', () => scheduleCloseCard());
       liveBtn.addEventListener('click', (event) => {
@@ -518,12 +1029,15 @@
   function renderLeftQuotaMount() {
     const wantLeft = prefs.quotaMount === 'left' && prefs.barPlacement === 'inline' && composer?.row;
     if (!wantLeft) {
+      leftThemeController?.dispose();
+      leftThemeController = null;
       leftQuotaNode?.remove();
       leftQuotaNode = null;
       leftQuotaShadow = null;
       return;
     }
-    if (!leftQuotaNode) {
+    const created = !leftQuotaNode;
+    if (created) {
       leftQuotaNode = document.createElement('div');
       leftQuotaNode.setAttribute(LEFT_ATTR, 'true');
       leftQuotaNode.setAttribute('translate', 'no');
@@ -533,17 +1047,24 @@
       leftQuotaShadow.appendChild(styleEl);
       leftQuotaShadow.appendChild(el('div', 'bar'));
     }
-    applyThemeAndPrefsToHost(leftQuotaNode);
+    applyPrefsAttributes(leftQuotaNode, { isLeft: true });
     const leftBar = leftQuotaShadow.querySelector('.bar');
     leftBar.replaceChildren(buildChipElement('quota'));
-    if (leftQuotaNode.parentElement !== composer.row || leftQuotaNode !== composer.row.firstElementChild) {
+    const parentChanged = leftQuotaNode.parentElement !== composer.row || leftQuotaNode !== composer.row.firstElementChild;
+    if (parentChanged) {
       composer.row.insertBefore(leftQuotaNode, composer.row.firstElementChild);
     }
+    if (created || parentChanged || !leftThemeController) {
+      leftThemeController?.dispose();
+      leftThemeController = attachThemeController(leftQuotaNode);
+    }
+    leftThemeController.setThemeMode(prefs.themeMode || 'auto');
+    leftThemeController.setBarColors(prefs.barColors || {});
+    leftThemeController.update();
   }
 
   function renderTurnFooter() {
     // Never inject a stray text strip underneath the composer input box.
-    // Clean up any legacy footer node from older builds.
     if (turnFooterNode) {
       turnFooterNode.remove();
       turnFooterNode = null;
@@ -597,8 +1118,8 @@
       const peak = speedHistory.length ? Math.max(...speedHistory) : m.speed?.tokensPerSec;
       addKv(grid, 'Speed', typeof m.speed?.tokensPerSec === 'number' ? `${m.speed.tokensPerSec.toFixed(1)} tok/s` : '—');
       addKv(grid, 'Peak', typeof peak === 'number' ? `${peak.toFixed(1)} tok/s` : '—');
-      addKv(grid, 'TTFT', formatDuration(m.speed?.ttftMs));
-      addKv(grid, 'E2E', formatDuration(m.speed?.durationMs));
+      addKv(grid, 'TTFT', typeof m.speed?.ttftSeconds === 'number' ? `${m.speed.ttftSeconds.toFixed(2)}s` : formatDuration(m.speed?.ttftMs));
+      addKv(grid, 'Session', typeof m.speed?.sessionTokensPerSec === 'number' ? `${m.speed.sessionTokensPerSec.toFixed(1)} tok/s` : '—');
       addKv(grid, 'Output', formatCompact(m.speed?.outputTokens));
       frag.appendChild(grid);
       if (speedHistory.length > 0) frag.appendChild(buildSparklineSvg(speedHistory));
@@ -613,11 +1134,11 @@
         ? `${formatCompact(m.context.usedTokens)} / ${formatCompact(m.context.maxTokens)}`
         : '';
       const grid = el('div', 'apd-kv-grid');
-      addKv(grid, 'Used', formatPercent(m.context?.percent));
+      const resolvedPct = resolveContextPercent(m.context);
+      addKv(grid, 'Used', resolvedPct !== null ? `${Math.round(resolvedPct)}%` : '—');
       addKv(grid, 'Rounds', typeof m.context?.rounds === 'number' ? String(m.context.rounds) : '—');
       frag.appendChild(grid);
 
-      // 8-category breakdown (strip leading 'seg-' prefix from ledger keys)
       const segs = Array.isArray(m.context?.segments) ? m.context.segments : [];
       const segMap = new Map(segs.map((s) => [String(s.key || '').replace(/^seg-/, ''), s.tokens || 0]));
       const totalSeg = Array.from(segMap.values()).reduce((a, b) => a + b, 0);
@@ -658,8 +1179,9 @@
       title.textContent = 'Cache & Tokens';
       sub.textContent = typeof m.cache?.hitRate === 'number' ? `Hit ${formatPercent(m.cache.hitRate)}` : '';
       const grid = el('div', 'apd-kv-grid');
+      addKv(grid, 'Total', formatCompact(m.cache?.totalTokens));
       addKv(grid, 'Cache Read', formatCompact(m.cache?.readTokens));
-      addKv(grid, 'Uncached / Write', formatCompact(m.cache?.writeTokens));
+      addKv(grid, 'Cache Write', formatCompact(m.cache?.writeTokens));
       addKv(grid, 'Output', formatCompact(m.speed?.outputTokens));
       if (prefs.estimatedCost && typeof m.cache?.estimatedCostUsd === 'number') {
         addKv(grid, 'Est. Cost', `$${m.cache.estimatedCostUsd.toFixed(4)}`);
@@ -696,7 +1218,9 @@
 
       const groups = Array.isArray(m.quota?.groups) ? m.quota.groups : [];
       for (const g of groups.slice(0, 4)) {
-        renderQuotaBar(g.name || g.id || 'Group', g.weeklyPercent ?? g.sessionPercent, null);
+        const wk = typeof g.windows?.weekly?.remaining === 'number' ? g.windows.weekly.remaining * 100 : g.weeklyPercent;
+        const h5 = typeof g.windows?.['5h']?.remaining === 'number' ? g.windows['5h'].remaining * 100 : g.sessionPercent;
+        renderQuotaBar(g.name || g.id || 'Group', wk ?? h5, null);
       }
 
       const qBtn = el('button', 'apd-btn', 'Quota Tab');
@@ -851,14 +1375,11 @@
       return;
     }
 
-    // Collect real left/right siblings in composer.row (computeFreeGap filters out empty flex-grow spacers!)
     const children = Array.from(composer.row.children);
     const barIdx = children.indexOf(hostNode);
     const leftSiblings = barIdx >= 0 ? children.slice(0, barIdx) : [composer.branch];
     const rightControls = barIdx >= 0 ? children.slice(barIdx + 1) : [];
 
-    // Also include direct children inside composer.branch so an inner flex-grow spacer
-    // inside composer.branch doesn't inflate leftEdge!
     const expandedLeft = [];
     for (const sib of leftSiblings) {
       if (sib === composer.branch && sib.children.length > 0) {
@@ -889,7 +1410,6 @@
 
     hostNode.setAttribute('data-tier', nextTier);
 
-    // Direct right-edge overlap safety check (replaces fragile 0.5px icon / +1px height baselines)
     if (nextTier !== 'minimal-icon' && engine.checkBarOverlap({ barRect: hostNode.getBoundingClientRect(), rightEdge: gapInfo.rightEdge, marginPx: 4 })) {
       const idx = engine.INLINE_LAYOUT_TIERS.indexOf(nextTier);
       if (idx >= 0 && idx + 1 < engine.INLINE_LAYOUT_TIERS.length) {
@@ -940,26 +1460,30 @@
       barEl = el('div', 'bar');
       shadowRoot.appendChild(barEl);
     }
-    applyThemeAndPrefsToHost(hostNode);
 
     const placement = prefs.barPlacement || 'inline';
+    applyPrefsAttributes(hostNode);
+    applyLayoutStyleWithoutWipingVars(hostNode, placement);
+
+    // Mount into the live DOM FIRST so hostNode.parentElement is connected before theme sync!
     if (placement === 'footer' && found.row.parentElement) {
-      hostNode.style.cssText = 'display:flex;align-items:center;justify-content:center;width:100%;height:26px;margin:4px 0 0;position:relative;';
       if (hostNode.parentElement !== found.row.parentElement || hostNode.previousElementSibling !== found.row) {
         found.row.parentElement.insertBefore(hostNode, found.row.nextSibling);
       }
     } else if (placement === 'topbar') {
-      hostNode.style.cssText = 'position:fixed;top:6px;right:120px;z-index:2147482000;display:flex;align-items:center;height:26px;';
       if (hostNode.parentElement !== document.body) {
         document.body.appendChild(hostNode);
       }
     } else {
-      // Inline: do NOT pre-constrain --apd-native-room with fragile naturalFlexItemWidth!
-      hostNode.style.cssText = 'display:inline-flex;align-items:center;min-width:0;height:26px;margin:0 4px;position:relative;';
       if (hostNode.parentElement !== found.row || hostNode.previousElementSibling !== found.branch) {
         found.row.insertBefore(hostNode, found.branch.nextSibling);
       }
     }
+
+    // Attach verbatim theme controller AFTER hostNode is mounted in the live tree
+    themeController?.dispose();
+    themeController = attachThemeController(hostNode, { onChange: () => { tierWidthCache = null; scheduleLayout(); } });
+    syncThemeControllers();
 
     renderChips();
     attachObservers(found.row);
@@ -1009,7 +1533,10 @@
     tierWidthCache = null;
     globalScope.__apdHostBridge?.syncPreferences?.(prefs);
     globalScope.__apdSidebarShell?.setEnabled?.(prefs.sidebarDashboard !== false);
-    if (hostNode) applyThemeAndPrefsToHost(hostNode);
+    if (hostNode) {
+      applyPrefsAttributes(hostNode);
+      syncThemeControllers();
+    }
     if (composer && prevPlacement !== prefs.barPlacement) {
       mountToComposer(composer);
     } else {
@@ -1094,6 +1621,10 @@
       clearTimeout(hoverCloseTimer);
       if (scanRaf !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(scanRaf);
       if (layoutRaf !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(layoutRaf);
+      themeController?.dispose();
+      leftThemeController?.dispose();
+      themeController = null;
+      leftThemeController = null;
       domObserver?.disconnect();
       rowResizeObserver?.disconnect();
       rowMutationObserver?.disconnect();
